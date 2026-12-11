@@ -2,7 +2,6 @@ import {
   Cloud,
   Download,
   FileText,
-  Film,
   FolderKanban,
   HelpCircle,
   LogOut,
@@ -40,12 +39,13 @@ export function StudioHeader() {
     <header className="h-12 px-4 border-b border-studio-border bg-studio-surface flex items-center justify-between gap-4 shrink-0">
       {/* Brand & Active Project */}
       <div className="flex items-center gap-3 min-w-0">
-        <div className="w-7 h-7 rounded-md bg-studio-blue flex items-center justify-center text-white shrink-0">
-          <Film className="w-4 h-4" />
+        <div className="bg-white rounded-md px-2 py-0.5 border border-studio-border shrink-0 flex items-center">
+          <img
+            src="/frameline-logo.png"
+            alt="FrameLine Studio"
+            className="h-6 w-auto object-contain"
+          />
         </div>
-        <span className="text-sm font-semibold tracking-tight whitespace-nowrap">
-          FrameLine Studio
-        </span>
         {activeProject && (
           <>
             <span className="text-studio-border">/</span>

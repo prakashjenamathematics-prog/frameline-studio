@@ -3,11 +3,12 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { FileText, FolderKanban, Scissors, Users } from 'lucide-react-native';
-import { useEffect } from 'react';
-import { ActivityIndicator, Linking, Pressable, SafeAreaView, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Linking, Pressable, SafeAreaView, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import './global.css';
 import { MobileGuideModal } from './src/components/MobileGuideModal';
+import { MobileSplashScreen } from './src/components/MobileSplashScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CharactersScreen } from './src/screens/CharactersScreen';
 import { MobileEditorScreen } from './src/screens/MobileEditorScreen';
@@ -37,6 +38,7 @@ const StudioNavTheme = {
 };
 
 export default function App() {
+  const [splashDone, setSplashDone] = useState(false);
   const {
     user,
     authLoading,
@@ -52,6 +54,11 @@ export default function App() {
     statusMessage,
     setStatusMessage,
   } = useMobileStore();
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSplashDone(true), 1500);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     void hydrateSession();
@@ -90,13 +97,10 @@ export default function App() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: STUDIO_DARK_THEME.background }}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: STUDIO_DARK_THEME.background }}>
-        <StatusBar style="light" />
-        {authLoading && !user ? (
-          <View className="flex-1 bg-studio-bg items-center justify-center gap-3">
-            <ActivityIndicator color={STUDIO_DARK_THEME.accentPrimary} />
-            <Text className="text-xs text-studio-secondary">Loading FrameLine Mobile...</Text>
-          </View>
+      <SafeAreaView style={{ flex: 1, backgroundColor: !splashDone ? '#FFFFFF' : STUDIO_DARK_THEME.background }}>
+        <StatusBar style={!splashDone ? 'dark' : 'light'} />
+        {!splashDone || (authLoading && !user) ? (
+          <MobileSplashScreen />
         ) : !user ? (
           <AuthScreen />
         ) : (

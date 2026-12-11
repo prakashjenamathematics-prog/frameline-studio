@@ -1,8 +1,9 @@
 import type { AuthProvider } from '@frameline/shared';
-import { ArrowLeft, Check, Circle, Eye, EyeOff, Film } from 'lucide-react-native';
+import { ArrowLeft, Check, Circle, Eye, EyeOff } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -12,6 +13,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+
+const LOGO_IMAGE = require('../../assets/frameline-logo.png');
 import { MOBILE_API_BASE_URL, mobileApiClient } from '../lib/api';
 import { useMobileStore } from '../store/useMobileStore';
 
@@ -191,11 +194,13 @@ export function AuthScreen() {
       >
         <View className="bg-white rounded-2xl overflow-hidden border border-neutral-200">
           <View className="p-6 gap-4">
-            <View className="flex-row items-center justify-center gap-2">
-              <View className="w-7 h-7 rounded-md bg-[#001E36] items-center justify-center">
-                <Film size={15} color="#31A8FF" />
-              </View>
-              <Text className="text-sm font-semibold text-neutral-900">FrameLine Studio</Text>
+            <View className="items-center justify-center">
+              <Image
+                source={LOGO_IMAGE}
+                resizeMode="contain"
+                style={{ width: 200, height: 64 }}
+                accessibilityLabel="FrameLine Studio"
+              />
             </View>
 
             {step === 'signin' && (

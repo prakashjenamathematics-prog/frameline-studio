@@ -8,6 +8,7 @@ import { Clock, Film, HelpCircle, Layers, LogOut, Plus, Trash2 } from 'lucide-re
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -16,6 +17,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+
+const LOGO_IMAGE = require('../../assets/frameline-logo.png');
 import { useMobileStore } from '../store/useMobileStore';
 
 interface Props {
@@ -58,9 +61,17 @@ export function ProjectsDashboardScreen({ onOpenEditor, onOpenScript }: Props) {
     <View className="flex-1 bg-studio-bg">
       {/* Top Bar */}
       <View className="px-4 py-3 border-b border-studio-border bg-studio-surface flex-row items-center justify-between">
-        <View>
-          <Text className="text-base font-semibold text-studio-text">FrameLine Mobile</Text>
-          <Text className="text-[11px] text-studio-secondary">{user?.email}</Text>
+        <View className="flex-row items-center gap-2.5">
+          <View className="bg-white rounded-md px-2 py-0.5">
+            <Image
+              source={LOGO_IMAGE}
+              resizeMode="contain"
+              style={{ width: 96, height: 30 }}
+            />
+          </View>
+          <Text className="text-[11px] text-studio-secondary" numberOfLines={1}>
+            {user?.email || user?.phoneNumber || user?.name}
+          </Text>
         </View>
         <View className="flex-row items-center gap-2">
           <Pressable

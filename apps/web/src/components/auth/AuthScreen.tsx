@@ -1,5 +1,5 @@
 import type { AuthProvider } from '@frameline/shared';
-import { ArrowLeft, Check, Circle, Eye, EyeOff, Film } from 'lucide-react';
+import { ArrowLeft, Check, Circle, Eye, EyeOff } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { API_BASE_URL, apiClient } from '../../lib/api';
 import { useStudioStore } from '../../store/useStudioStore';
@@ -278,15 +278,12 @@ export function AuthScreen() {
       }}
     >
       {/* Minimal White Brand Top Bar */}
-      <header className="h-12 px-6 bg-white border-b border-neutral-200 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded bg-[#001E36] text-[#31A8FF] flex items-center justify-center text-[11px] font-bold">
-            FL
-          </div>
-          <span className="text-sm font-bold tracking-tight text-neutral-900">
-            FrameLine Studio
-          </span>
-        </div>
+      <header className="h-14 px-6 bg-white border-b border-neutral-200 flex items-center justify-between shrink-0">
+        <img
+          src="/frameline-logo.png"
+          alt="FrameLine Studio — Create · Edit · Inspire"
+          className="h-9 w-auto object-contain"
+        />
         <span className="text-xs text-neutral-500 hidden sm:inline">
           Video, Photo &amp; Multi-Track Workspace
         </span>
@@ -297,11 +294,12 @@ export function AuthScreen() {
         <div className="w-full max-w-[420px] bg-white rounded-2xl shadow-2xl overflow-hidden border border-neutral-200">
           <div className="px-8 pt-7 pb-6 space-y-5">
             {/* App Logo Row */}
-            <div className="flex items-center justify-center gap-2">
-              <div className="w-7 h-7 rounded-md bg-[#001E36] text-[#31A8FF] flex items-center justify-center">
-                <Film className="w-4 h-4" />
-              </div>
-              <span className="text-sm font-semibold text-neutral-900">FrameLine Studio</span>
+            <div className="flex items-center justify-center">
+              <img
+                src="/frameline-logo.png"
+                alt="FrameLine Studio"
+                className="h-11 w-auto object-contain"
+              />
             </div>
 
             {step === 'signin' && (
