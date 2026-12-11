@@ -1,0 +1,26 @@
+{
+  "name": "frameline-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FrameLine Studio — Cross-Platform AI Video Generation & Multi-Track Editing Platform (Web + Mobile)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build --workspace=@frameline/shared",
+    "build:api": "npm run build --workspace=@frameline/api",
+    "build:web": "npm run build --workspace=@frameline/web",
+    "build": "npm run build:shared && npm run build:api && npm run build:web",
+    "typecheck": "npm run typecheck --workspace=@frameline/shared && npm run typecheck --workspace=@frameline/api && npm run typecheck --workspace=@frameline/web && npm run typecheck --workspace=@frameline/mobile",
+    "test:shared": "npm run test --workspace=@frameline/shared",
+    "test:api": "npm run test --workspace=@frameline/api",
+    "test": "npm run test:shared && npm run test:api",
+    "dev:api": "npm run dev --workspace=@frameline/api",
+    "dev:web": "npm run dev --workspace=@frameline/web",
+    "dev:mobile": "npm run start --workspace=@frameline/mobile"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

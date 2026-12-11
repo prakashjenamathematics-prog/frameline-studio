@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: frameline-studio
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AI_MODE
+        value: mock
+      - key: QUEUE_DRIVER
+        value: memory
+      - key: MONGODB_URI
+        sync: false
+      - key: CORS_ORIGINS
+        value: "*"

@@ -1,0 +1,22 @@
+{
+  "name": "@frameline/shared",
+  "version": "1.0.0",
+  "description": "Shared TypeScript types, 20-minute pacing engine, timecode utilities, matte studio theme tokens, and API client for FrameLine Studio",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test dist/__tests__/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.3"
+  }
+}
