@@ -10,6 +10,7 @@ import {
   Sun,
   Users,
 } from 'lucide-react';
+import { useState } from 'react';
 import { useStudioStore, type WorkspaceTab } from '../../store/useStudioStore';
 
 export function StudioHeader() {
@@ -22,38 +23,77 @@ export function StudioHeader() {
     dirtySync,
     savingProject,
     saveActiveProject,
+    renameActiveProject,
     setExportModalOpen,
     setGuideOpen,
     user,
     logout,
   } = useStudioStore();
 
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+
   const navTabs: { id: WorkspaceTab; label: string; icon: typeof FolderKanban }[] = [
     { id: 'dashboard', label: 'Projects', icon: FolderKanban },
-    { id: 'script', label: 'Story & Script', icon: FileText },
-    { id: 'characters', label: 'Cast & Voices', icon: Users },
+    { id: 'script', label: 'Script', icon: FileText },
+    { id: 'characters', label: 'Cast', icon: Users },
     { id: 'editor', label: 'Editor', icon: Scissors },
   ];
 
   return (
-    <header className="h-12 px-4 border-b border-studio-border bg-studio-surface flex items-center justify-between gap-4 shrink-0">
-      {/* Brand & Active Project */}
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="bg-white rounded-md px-2 py-0.5 border border-studio-border shrink-0 flex items-center">
+    <header className="h-11 px-3 border-b border-studio-border bg-studio-surface flex items-center justify-between gap-3 shrink-0">
+      {/* Brand & Inline Editable Project Title (Photoshop Web style) */}
+      <div className="flex items-center gap-2.5 min-w-0">
+        <button
+          type="button"
+          onClick={() => setActiveTab('dashboard')}
+          className="bg-white rounded px-1.5 py-0.5 border border-studio-border shrink-0 flex items-center"
+          title="Return to Projects"
+        >
           <img
             src="/frameline-logo.png"
             alt="FrameLine Studio"
-            className="h-6 w-auto object-contain"
+            className="h-5 w-auto object-contain"
           />
-        </div>
+        </button>
         {activeProject && (
           <>
             <span className="text-studio-border">/</span>
-            <span className="text-xs text-studio-secondary truncate max-w-[200px]">
-              {activeProject.title}
-            </span>
-            <span className="text-[10px] font-timecode text-studio-muted">
-              v{activeProject.syncVersion} · {activeProject.lastEditedByDevice ?? 'web'}
+            {editingTitle ? (
+              <input
+                autoFocus
+                type="text"
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                onBlur={() => {
+                  renameActiveProject(draftTitle);
+                  setEditingTitle(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    renameActiveProject(draftTitle);
+                    setEditingTitle(false);
+                  } else if (e.key === 'Escape') {
+                    setEditingTitle(false);
+                  }
+                }}
+                className="px-2 py-0.5 text-xs bg-studio-bg border border-studio-blue rounded max-w-[200px]"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftTitle(activeProject.title);
+                  setEditingTitle(true);
+                }}
+                title="Click to rename project"
+                className="text-xs font-medium text-studio-text hover:text-studio-blue truncate max-w-[200px] text-left"
+              >
+                {activeProject.title}
+              </button>
+            )}
+            <span className="text-[10px] font-timecode text-studio-muted hidden sm:inline">
+              v{activeProject.syncVersion}
             </span>
           </>
         )}

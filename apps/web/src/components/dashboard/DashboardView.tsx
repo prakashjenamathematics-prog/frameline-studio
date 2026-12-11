@@ -65,9 +65,9 @@ export function DashboardView() {
         {/* Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">Your Projects</h1>
-            <p className="text-sm text-studio-secondary">
-              Create videos up to 20 minutes, edit photos &amp; layers, and sync across Web and Mobile.
+            <h1 className="text-lg font-semibold tracking-tight">Projects</h1>
+            <p className="text-xs text-studio-secondary">
+              Recent timelines, layers, and studio formats.
             </p>
           </div>
           <div className="flex items-center gap-2">

@@ -19,6 +19,7 @@ import type {
   TimelineClip,
   TimelineState,
   TrackType,
+  TransitionType,
   User,
 } from '@frameline/shared';
 import {
@@ -32,6 +33,16 @@ import { API_BASE_URL, apiClient, getStoredToken, setStoredToken } from '../lib/
 import { FrameLineApiError } from '@frameline/shared';
 
 export type WorkspaceTab = 'dashboard' | 'script' | 'characters' | 'editor';
+export type CanvasTool =
+  | 'select'
+  | 'crop'
+  | 'mask'
+  | 'brush'
+  | 'eraser'
+  | 'eyedropper'
+  | 'text'
+  | 'shape'
+  | 'hand';
 
 export interface StudioNotification {
   id: string;
@@ -97,6 +108,8 @@ interface StudioStore {
   activeProject: Project | null;
   undoStack: TimelineState[];
   redoStack: TimelineState[];
+  historyLabels: string[];
+  redoHistoryLabels: string[];
   dirtySync: boolean;
   savingProject: boolean;
   lastSyncedAt: string | null;
@@ -164,14 +177,26 @@ interface StudioStore {
   showSafeZones: boolean;
   snapToGrid: boolean;
   exportModalOpen: boolean;
-  canvasTool: 'select' | 'brush' | 'eraser';
+  canvasTool: CanvasTool;
   brushColor: string;
   brushSize: number;
+  brushOpacity: number;
+  fgColor: string;
+  bgColor: string;
   activeJobs: Record<string, JobRecord>;
 
-  setCanvasTool: (tool: 'select' | 'brush' | 'eraser') => void;
+  setCanvasTool: (tool: CanvasTool) => void;
   setBrushColor: (color: string) => void;
   setBrushSize: (size: number) => void;
+  setBrushOpacity: (opacity: number) => void;
+  setFgColor: (color: string) => void;
+  setBgColor: (color: string) => void;
+  swapFgBgColors: () => void;
+  renameActiveProject: (title: string) => void;
+  extractAudioFromClip: (clipId: string) => void;
+  applyTransitionToAll: (type: TransitionType, durationSec?: number) => void;
+  addAdjustmentLayer: () => void;
+  jumpToHistoryIndex: (undoIndex: number) => void;
   addStrokeToClip: (clipId: string, stroke: DrawStroke) => void;
   clearClipStrokes: (clipId: string) => void;
   uploadMediaFile: (input: {
@@ -201,7 +226,7 @@ interface StudioStore {
   startExport: (config: Partial<ExportConfig>) => Promise<JobRecord | null>;
 
   // Timeline & Canvas Mutators (with Undo/Redo)
-  commitTimelineMutation: (mutator: (draft: TimelineState) => void) => void;
+  commitTimelineMutation: (mutator: (draft: TimelineState) => void, label?: string) => void;
   undo: () => void;
   redo: () => void;
   setTimelineZoom: (pxPerSec: number) => void;
@@ -219,7 +244,7 @@ interface StudioStore {
     property: Keyframe['property'],
     value: number
   ) => void;
-  addTextOverlay: (presetTitle?: string, content?: string) => void;
+  addTextOverlay: (presetTitle?: string, content?: string, x?: number, y?: number) => void;
   addShapeOverlay: (shapeType: ShapeType) => void;
   addMediaClipToTrack: (asset: MediaAsset, targetTrackType?: TrackType) => void;
   addBeatMarkerAtPlayhead: () => void;
@@ -420,6 +445,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   activeProject: null,
   undoStack: [],
   redoStack: [],
+  historyLabels: [],
+  redoHistoryLabels: [],
   dirtySync: false,
   savingProject: false,
   lastSyncedAt: null,
@@ -439,6 +466,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         projectJobs,
         undoStack: [],
         redoStack: [],
+        historyLabels: [],
+        redoHistoryLabels: [],
         dirtySync: false,
         syncConflictVersion: null,
         playheadSec: 0,
@@ -575,6 +604,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       activeProject: project,
       undoStack: [],
       redoStack: [],
+      historyLabels: [],
+      redoHistoryLabels: [],
       activeTab: 'script',
       lastSyncedAt: project.updatedAt,
     });
@@ -758,11 +789,179 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   canvasTool: 'select',
   brushColor: '#2563EB',
   brushSize: 6,
+  brushOpacity: 1,
+  fgColor: '#2563EB',
+  bgColor: '#FFFFFF',
   activeJobs: {},
 
   setCanvasTool: (canvasTool) => set({ canvasTool }),
-  setBrushColor: (brushColor) => set({ brushColor }),
+  setBrushColor: (brushColor) => set({ brushColor, fgColor: brushColor }),
   setBrushSize: (brushSize) => set({ brushSize }),
+  setBrushOpacity: (brushOpacity) => set({ brushOpacity: Math.max(0.1, Math.min(1, brushOpacity)) }),
+  setFgColor: (fgColor) => set({ fgColor, brushColor: fgColor }),
+  setBgColor: (bgColor) => set({ bgColor }),
+  swapFgBgColors: () =>
+    set((s) => ({
+      fgColor: s.bgColor,
+      bgColor: s.fgColor,
+      brushColor: s.bgColor,
+    })),
+
+  renameActiveProject: (title) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    set((state) => ({
+      dirtySync: true,
+      activeProject: state.activeProject ? { ...state.activeProject, title: trimmed } : null,
+    }));
+  },
+
+  extractAudioFromClip: (clipId) => {
+    const newAudioId = `aud_${Date.now().toString(36)}`;
+    let extractedName = '';
+    get().commitTimelineMutation((tl) => {
+      let sourceClip: TimelineClip | undefined;
+      for (const track of tl.tracks) {
+        const found = track.clips.find((c) => c.id === clipId);
+        if (found) {
+          sourceClip = found;
+          break;
+        }
+      }
+      if (!sourceClip) return;
+      extractedName = sourceClip.name;
+      sourceClip.audio = {
+        volume: 0,
+        muted: true,
+        fadeInSec: sourceClip.audio?.fadeInSec ?? 0,
+        fadeOutSec: sourceClip.audio?.fadeOutSec ?? 0,
+        pitchSemitones: sourceClip.audio?.pitchSemitones ?? 0,
+        studioSound: sourceClip.audio?.studioSound ?? false,
+        noiseReduction: sourceClip.audio?.noiseReduction ?? 0,
+        dialogueLeveler: sourceClip.audio?.dialogueLeveler ?? false,
+        beatMarkers: sourceClip.audio?.beatMarkers ?? [],
+        waveformPeaks: sourceClip.audio?.waveformPeaks,
+      };
+      const audioTrack =
+        tl.tracks.find((t) => t.type === 'music_sfx') ??
+        tl.tracks.find((t) => t.type === 'voiceover') ??
+        tl.tracks[tl.tracks.length - 1];
+      if (!audioTrack) return;
+      audioTrack.clips.push({
+        id: newAudioId,
+        trackId: audioTrack.id,
+        kind: 'music',
+        name: `${sourceClip.name} (Audio)`,
+        assetId: sourceClip.assetId,
+        mediaUrl: sourceClip.mediaUrl,
+        startTimeSec: sourceClip.startTimeSec,
+        durationSec: sourceClip.durationSec,
+        sourceInSec: sourceClip.sourceInSec,
+        sourceOutSec: sourceClip.sourceOutSec,
+        speed: sourceClip.speed,
+        transform: createDefaultTransform(1),
+        keyframes: [],
+        blendMode: 'normal',
+        audio: {
+          volume: 1,
+          muted: false,
+          fadeInSec: 0.2,
+          fadeOutSec: 0.3,
+          pitchSemitones: 0,
+          studioSound: false,
+          noiseReduction: 0,
+          dialogueLeveler: false,
+          beatMarkers: sourceClip.audio?.beatMarkers ?? [],
+          waveformPeaks: sourceClip.audio?.waveformPeaks,
+        },
+      });
+    }, 'Extract Audio');
+    if (extractedName) {
+      set({ selectedClipId: newAudioId });
+      get().pushNotice('success', `Extracted audio from "${extractedName}".`);
+    }
+  },
+
+  applyTransitionToAll: (type, durationSec = 0.6) => {
+    get().commitTimelineMutation((tl) => {
+      const mainTrack = tl.tracks.find((t) => t.type === 'video');
+      if (!mainTrack) return;
+      const sorted = [...mainTrack.clips].sort((a, b) => a.startTimeSec - b.startTimeSec);
+      sorted.forEach((clip, idx) => {
+        if (idx > 0) {
+          clip.transitionIn = { type, durationSec, easing: 'easeInOut' };
+        }
+        if (idx < sorted.length - 1) {
+          clip.transitionOut = { type, durationSec, easing: 'easeInOut' };
+        }
+      });
+    }, `Apply ${type.replace(/_/g, ' ')} to all`);
+    get().pushNotice('success', `Applied "${type.replace(/_/g, ' ')}" transition across clips.`);
+  },
+
+  addAdjustmentLayer: () => {
+    const { playheadSec } = get();
+    const newId = `adj_${Date.now().toString(36)}`;
+    get().commitTimelineMutation((tl) => {
+      const adjTrack = tl.tracks.find((t) => t.type === 'adjustment') ?? tl.tracks[0];
+      if (!adjTrack) return;
+      adjTrack.clips.push({
+        id: newId,
+        trackId: adjTrack.id,
+        kind: 'adjustment',
+        name: 'Color Grade Layer',
+        startTimeSec: Math.round(playheadSec * 100) / 100,
+        durationSec: 5,
+        sourceInSec: 0,
+        sourceOutSec: 5,
+        speed: 1,
+        transform: createDefaultTransform(15),
+        keyframes: [],
+        blendMode: 'normal',
+        colorGrade: {
+          lutIntensity: 100,
+          exposure: 8,
+          contrast: 12,
+          saturation: 10,
+          temperature: 6,
+          tint: 0,
+          highlights: 0,
+          shadows: 5,
+          vignette: 20,
+          sharpen: 10,
+          hueShift: 0,
+          blurPx: 0,
+        },
+      });
+    }, 'Add Adjustment Layer');
+    set({ selectedClipId: newId });
+  },
+
+  jumpToHistoryIndex: (undoIndex) => {
+    const { undoStack, redoStack, historyLabels, redoHistoryLabels, activeProject } = get();
+    if (!activeProject) return;
+    // Combine timeline snapshots cleanly: [...undoStack, current, ...reversed redoStack]
+    const allStates = [
+      ...undoStack,
+      structuredClone(activeProject.timeline),
+      ...[...redoStack].reverse(),
+    ];
+    const allLabels = [...historyLabels, 'Current State', ...[...redoHistoryLabels].reverse()];
+    if (undoIndex < 0 || undoIndex >= allStates.length) return;
+    const targetTimeline = structuredClone(allStates[undoIndex]!);
+    const nextUndo = allStates.slice(0, undoIndex);
+    const nextRedo = allStates.slice(undoIndex + 1).reverse();
+    const nextLabels = allLabels.slice(0, undoIndex);
+    const nextRedoLabels = allLabels.slice(undoIndex + 1).reverse();
+    set({
+      undoStack: nextUndo,
+      redoStack: nextRedo,
+      historyLabels: nextLabels,
+      redoHistoryLabels: nextRedoLabels,
+      dirtySync: true,
+      activeProject: { ...activeProject, timeline: targetTimeline },
+    });
+  },
 
   addStrokeToClip: (clipId, stroke) => {
     get().updateClip(clipId, (clip) => ({
@@ -960,7 +1159,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     return job;
   },
 
-  commitTimelineMutation: (mutator) => {
+  commitTimelineMutation: (mutator, label = 'Edit Layer / Timeline') => {
     const current = get().activeProject;
     if (!current) return;
 
@@ -971,7 +1170,9 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
 
     set((state) => ({
       undoStack: [...state.undoStack.slice(-(MAX_UNDO_HISTORY - 1)), prevSnapshot],
+      historyLabels: [...state.historyLabels.slice(-(MAX_UNDO_HISTORY - 1)), label],
       redoStack: [],
+      redoHistoryLabels: [],
       dirtySync: true,
       activeProject: state.activeProject
         ? { ...state.activeProject, timeline: nextTimeline }
@@ -980,24 +1181,30 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   },
 
   undo: () => {
-    const { undoStack, activeProject } = get();
+    const { undoStack, historyLabels, activeProject } = get();
     if (!activeProject || undoStack.length === 0) return;
     const previous = undoStack[undoStack.length - 1]!;
+    const lastLabel = historyLabels[historyLabels.length - 1] ?? 'Edit';
     set((state) => ({
       undoStack: state.undoStack.slice(0, -1),
+      historyLabels: state.historyLabels.slice(0, -1),
       redoStack: [...state.redoStack, structuredClone(activeProject.timeline)],
+      redoHistoryLabels: [...state.redoHistoryLabels, lastLabel],
       dirtySync: true,
       activeProject: { ...activeProject, timeline: previous },
     }));
   },
 
   redo: () => {
-    const { redoStack, activeProject } = get();
+    const { redoStack, redoHistoryLabels, activeProject } = get();
     if (!activeProject || redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1]!;
+    const nextLabel = redoHistoryLabels[redoHistoryLabels.length - 1] ?? 'Edit';
     set((state) => ({
       redoStack: state.redoStack.slice(0, -1),
+      redoHistoryLabels: state.redoHistoryLabels.slice(0, -1),
       undoStack: [...state.undoStack, structuredClone(activeProject.timeline)],
+      historyLabels: [...state.historyLabels, nextLabel],
       dirtySync: true,
       activeProject: { ...activeProject, timeline: next },
     }));
@@ -1193,7 +1400,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     });
   },
 
-  addTextOverlay: (presetTitle = 'Studio Title', content = 'FrameLine Studio') => {
+  addTextOverlay: (presetTitle = 'Studio Title', content = 'FrameLine Studio', x = 0.5, y = 0.25) => {
     const { playheadSec } = get();
     const preset = CAPTION_STYLE_PRESETS.minimal_studio;
     const newId = `txt_${Date.now().toString(36)}`;
@@ -1213,8 +1420,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         speed: 1,
         transform: {
           ...createDefaultTransform(12),
-          x: 0.5,
-          y: 0.25,
+          x,
+          y,
           width: 0.65,
           height: 0.14,
         },

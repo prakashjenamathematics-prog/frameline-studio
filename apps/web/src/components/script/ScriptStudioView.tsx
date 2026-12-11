@@ -174,9 +174,9 @@ export function ScriptStudioView() {
         <div className="p-4 border-b border-studio-border space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold">Script &amp; Language Engine</h2>
+              <h2 className="text-sm font-semibold">Script &amp; Timing</h2>
               <p className="text-xs text-studio-secondary">
-                Up to 20:00 long-form pacing ({wpm} WPM) · Use # for chapters &amp; @Character tags
+                {wpm} WPM · Use # for chapters &amp; @Cast tags
               </p>
             </div>
             <span

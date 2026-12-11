@@ -308,6 +308,17 @@ export interface TimelineClip {
   audio?: AudioClipConfig;
   frozen?: boolean;
   reversed?: boolean;
+  crop?: {
+    top: number; // Normalized 0..0.45
+    right: number;
+    bottom: number;
+    left: number;
+  };
+  animation?: {
+    inType: OverlayAnimationType;
+    outType: OverlayAnimationType;
+    durationSec: number;
+  };
   compoundGroupId?: string;
   locked?: boolean;
 }

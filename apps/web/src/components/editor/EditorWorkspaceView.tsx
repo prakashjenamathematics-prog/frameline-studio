@@ -18,6 +18,8 @@ export function EditorWorkspaceView() {
     undo,
     redo,
     setActiveTab,
+    setCanvasTool,
+    swapFgBgColors,
   } = useStudioStore();
 
   // 60fps requestAnimationFrame playback ticker
@@ -71,12 +73,33 @@ export function EditorWorkspaceView() {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'v') setCanvasTool('select');
+        else if (key === 'c') setCanvasTool('crop');
+        else if (key === 'm') setCanvasTool('mask');
+        else if (key === 'b') setCanvasTool('brush');
+        else if (key === 'e') setCanvasTool('eraser');
+        else if (key === 'i') setCanvasTool('eyedropper');
+        else if (key === 't') setCanvasTool('text');
+        else if (key === 'h') setCanvasTool('hand');
+        else if (key === 'x') swapFgBgColors();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isPlaying, selectedClipId, setIsPlaying, splitClipAtPlayhead, rippleDeleteClip, undo, redo]);
+  }, [
+    isPlaying,
+    selectedClipId,
+    setIsPlaying,
+    splitClipAtPlayhead,
+    rippleDeleteClip,
+    undo,
+    redo,
+    setCanvasTool,
+    swapFgBgColors,
+  ]);
 
   if (!activeProject) {
     return (

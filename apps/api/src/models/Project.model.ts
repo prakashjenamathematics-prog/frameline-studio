@@ -393,6 +393,8 @@ const timelineClipSchema = new Schema(
     audio: { type: Schema.Types.Mixed },
     frozen: { type: Boolean, default: false },
     reversed: { type: Boolean, default: false },
+    crop: { type: Schema.Types.Mixed },
+    animation: { type: Schema.Types.Mixed },
     compoundGroupId: { type: String },
     locked: { type: Boolean, default: false },
   },

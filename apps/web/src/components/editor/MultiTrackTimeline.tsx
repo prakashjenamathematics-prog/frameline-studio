@@ -14,7 +14,9 @@ import {
   Flag,
   Lock,
   Magnet,
+  Music2,
   Redo2,
+  RotateCcw,
   Scissors,
   Snowflake,
   Trash2,
@@ -49,6 +51,8 @@ export function MultiTrackTimeline() {
     rippleDeleteClip,
     duplicateClip,
     freezeFrameClip,
+    toggleReverseClip,
+    extractAudioFromClip,
     updateClip,
     addBeatMarkerAtPlayhead,
     toggleTrackFlag,
@@ -90,7 +94,7 @@ export function MultiTrackTimeline() {
     const snapEnabled = activeProject.timeline.magneticSnapping;
 
     const onMove = (e: PointerEvent) => {
-      const deltaSec = pixelsToSeconds(e.clientX - clipDrag.startX, zoom) * (e.clientX >= clipDrag.startX ? 1 : -1);
+      const deltaSec = (e.clientX - clipDrag.startX) / Math.max(1, zoom);
       updateClip(
         clipDrag.clipId,
         (clip: TimelineClip) => {
@@ -212,6 +216,24 @@ export function MultiTrackTimeline() {
             title="Freeze Frame (3s)"
           >
             <Snowflake className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!selectedClipId}
+            onClick={() => selectedClipId && toggleReverseClip(selectedClipId)}
+            className="p-1.5 rounded hover:bg-studio-panel disabled:opacity-35 text-studio-secondary"
+            title="Reverse Clip"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!selectedClipId}
+            onClick={() => selectedClipId && extractAudioFromClip(selectedClipId)}
+            className="p-1.5 rounded hover:bg-studio-panel disabled:opacity-35 text-studio-secondary"
+            title="Extract Audio to Track"
+          >
+            <Music2 className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -418,14 +440,18 @@ export function MultiTrackTimeline() {
                     setPlayheadSec(pixelsToSeconds(e.clientX - rect.left, zoom));
                   }}
                 >
-                  {track.clips.map((clip) => {
+                  {track.clips.map((clip, clipIdx) => {
                     const leftPx = secondsToPixels(clip.startTimeSec, zoom);
                     const widthPx = Math.max(24, secondsToPixels(clip.durationSec, zoom));
                     const isSelected = selectedClipId === clip.id;
+                    const nextClip =
+                      track.type === 'video' ? track.clips[clipIdx + 1] : undefined;
+                    const hasJunctionTransition =
+                      clip.transitionOut?.type && clip.transitionOut.type !== 'none' && clip.transitionOut.type !== 'cut';
 
                     return (
+                      <div key={clip.id} className="contents">
                       <div
-                        key={clip.id}
                         onClick={(e) => {
                           e.stopPropagation();
                           selectClip(clip.id, track.id);
@@ -487,11 +513,17 @@ export function MultiTrackTimeline() {
                           )}
                         </div>
 
-                        {clip.keyframes.length > 0 && (
-                          <span className="text-[9px] font-timecode text-white/90 mr-1">
-                            ◆{clip.keyframes.length}
-                          </span>
-                        )}
+                        {/* Keyframe Diamonds plotted at clip-local timestamps */}
+                        {clip.keyframes.map((kf) => (
+                          <span
+                            key={kf.id}
+                            title={`${kf.property} keyframe @ ${kf.timeSec.toFixed(1)}s`}
+                            style={{
+                              left: `${Math.max(4, Math.min(96, (kf.timeSec / Math.max(0.1, clip.durationSec)) * 100))}%`,
+                            }}
+                            className="pointer-events-none absolute bottom-1 w-2 h-2 -translate-x-1/2 rotate-45 bg-amber-400 border border-black/60"
+                          />
+                        ))}
 
                         {/* Right Trim Handle */}
                         <div
@@ -509,6 +541,33 @@ export function MultiTrackTimeline() {
                           }}
                           className="absolute right-0 inset-y-0 w-1.5 cursor-ew-resize hover:bg-white/40"
                         />
+                      </div>
+
+                      {/* CapCut / VN Clip-to-Clip Transition Junction Badge */}
+                      {nextClip && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const cycle = ['cross_dissolve', 'slide_left', 'zoom_in', 'wipe', 'cut'] as const;
+                            const cur = clip.transitionOut?.type ?? 'cut';
+                            const nextType = cycle[(cycle.indexOf(cur as (typeof cycle)[number]) + 1) % cycle.length] ?? 'cross_dissolve';
+                            updateClip(clip.id, (c) => ({
+                              ...c,
+                              transitionOut: { type: nextType, durationSec: 0.5, easing: 'easeInOut' },
+                            }));
+                          }}
+                          style={{ left: leftPx + widthPx - 8 }}
+                          title={`Transition: ${(clip.transitionOut?.type ?? 'cut').replace(/_/g, ' ')} (click to cycle)`}
+                          className={`absolute top-1/2 -translate-y-1/2 z-20 w-4 h-4 rounded-sm border text-[9px] font-bold flex items-center justify-center ${
+                            hasJunctionTransition
+                              ? 'bg-studio-blue text-white border-white'
+                              : 'bg-studio-panel text-studio-secondary border-studio-border hover:border-white'
+                          }`}
+                        >
+                          {hasJunctionTransition ? '◧' : '+'}
+                        </button>
+                      )}
                       </div>
                     );
                   })}
