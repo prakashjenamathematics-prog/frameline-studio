@@ -9,6 +9,7 @@ import type {
 } from '@frameline/shared';
 import {
   CAPTION_STYLE_PRESETS,
+  MAX_VIDEO_DURATION_SEC,
   SUPPORTED_LANGUAGES,
   calculateTimelineDuration,
   createDefaultTransform,
@@ -22,6 +23,18 @@ interface QueueItem {
   jobId: string;
 }
 
+function computeFitSceneDurations(scenes: Project['scenes']): number[] {
+  const rawDurations = scenes.map((s) =>
+    Math.max(0.5, s.lockedDurationSec ?? s.estimatedDurationSec ?? 6)
+  );
+  const rawTotal = rawDurations.reduce((sum, d) => sum + d, 0);
+  if (rawTotal <= MAX_VIDEO_DURATION_SEC - 0.5) {
+    return rawDurations;
+  }
+  const scale = (MAX_VIDEO_DURATION_SEC - 0.5) / rawTotal;
+  return rawDurations.map((d) => Math.max(0.25, Math.floor(d * scale * 100) / 100));
+}
+
 /**
  * Synchronizes generated scenes onto the multi-track timeline (Main Video + Voiceover)
  * without overwriting user overlays on B-Roll, Text, or Music tracks.
@@ -32,13 +45,19 @@ function syncScenesIntoTimeline(project: Project): Project['timeline'] {
   const voiceTrack = timeline.tracks.find((t) => t.type === 'voiceover');
 
   const sortedScenes = [...project.scenes].sort((a, b) => a.order - b.order);
+  const fittedDurations = computeFitSceneDurations(sortedScenes);
   let cursorSec = 0;
 
   const newVideoClips: TimelineClip[] = [];
   const newVoiceClips: TimelineClip[] = [];
 
-  for (const scene of sortedScenes) {
-    const durationSec = Math.max(1, scene.lockedDurationSec ?? scene.estimatedDurationSec ?? 6);
+  for (let i = 0; i < sortedScenes.length; i += 1) {
+    const scene = sortedScenes[i]!;
+    const remainingBudget = MAX_VIDEO_DURATION_SEC - cursorSec;
+    if (remainingBudget < 0.25) break;
+    const durationSec = Math.min(remainingBudget, fittedDurations[i] ?? 5);
+    const startTimeSec = Math.round(cursorSec * 100) / 100;
+
     if (scene.generatedVideoUrl && videoTrack) {
       const existingClip = videoTrack.clips.find((c) => c.sceneId === scene.id);
       newVideoClips.push(
@@ -47,7 +66,7 @@ function syncScenesIntoTimeline(project: Project): Project['timeline'] {
               ...existingClip,
               mediaUrl: scene.generatedVideoUrl,
               thumbnailUrl: scene.thumbnailUrl,
-              startTimeSec: Math.round(cursorSec * 100) / 100,
+              startTimeSec,
               durationSec,
               sourceOutSec: durationSec,
             }
@@ -59,7 +78,7 @@ function syncScenesIntoTimeline(project: Project): Project['timeline'] {
               sceneId: scene.id,
               mediaUrl: scene.generatedVideoUrl,
               thumbnailUrl: scene.thumbnailUrl,
-              startTimeSec: Math.round(cursorSec * 100) / 100,
+              startTimeSec,
               durationSec,
               sourceInSec: 0,
               sourceOutSec: durationSec,
@@ -79,7 +98,7 @@ function syncScenesIntoTimeline(project: Project): Project['timeline'] {
           ? {
               ...existingVoice,
               mediaUrl: scene.generatedAudioUrl,
-              startTimeSec: Math.round(cursorSec * 100) / 100,
+              startTimeSec,
               durationSec,
               sourceOutSec: durationSec,
             }
@@ -90,7 +109,7 @@ function syncScenesIntoTimeline(project: Project): Project['timeline'] {
               name: `${scene.title} VO`,
               sceneId: scene.id,
               mediaUrl: scene.generatedAudioUrl,
-              startTimeSec: Math.round(cursorSec * 100) / 100,
+              startTimeSec,
               durationSec,
               sourceInSec: 0,
               sourceOutSec: durationSec,
@@ -118,29 +137,44 @@ function syncScenesIntoTimeline(project: Project): Project['timeline'] {
 
   if (videoTrack && newVideoClips.length > 0) {
     // Keep manually added clips that aren't scene-bound, replace scene-bound clips in sequence
-    const manualClips = videoTrack.clips.filter((c) => !c.sceneId);
+    const manualClips = videoTrack.clips
+      .filter((c) => !c.sceneId && c.startTimeSec < MAX_VIDEO_DURATION_SEC)
+      .map((c) => ({
+        ...c,
+        durationSec: Math.min(c.durationSec, MAX_VIDEO_DURATION_SEC - c.startTimeSec),
+      }));
     videoTrack.clips = [...newVideoClips, ...manualClips];
   }
 
   if (voiceTrack && newVoiceClips.length > 0) {
-    const manualVoice = voiceTrack.clips.filter((c) => !c.sceneId);
+    const manualVoice = voiceTrack.clips
+      .filter((c) => !c.sceneId && c.startTimeSec < MAX_VIDEO_DURATION_SEC)
+      .map((c) => ({
+        ...c,
+        durationSec: Math.min(c.durationSec, MAX_VIDEO_DURATION_SEC - c.startTimeSec),
+      }));
     voiceTrack.clips = [...newVoiceClips, ...manualVoice];
   }
 
   // Sync chapter markers onto timeline markers
   const nonChapterMarkers = timeline.markers.filter((m) => m.type !== 'chapter');
   timeline.markers = [
-    ...project.chapters.map((c) => ({
-      id: `m_${c.id}`,
-      timeSec: c.timeSec,
-      label: c.title,
-      type: 'chapter' as const,
-      color: '#2563EB',
-    })),
+    ...project.chapters
+      .filter((c) => c.timeSec <= MAX_VIDEO_DURATION_SEC)
+      .map((c) => ({
+        id: `m_${c.id}`,
+        timeSec: c.timeSec,
+        label: c.title,
+        type: 'chapter' as const,
+        color: '#2563EB',
+      })),
     ...nonChapterMarkers,
   ];
 
-  timeline.durationSec = calculateTimelineDuration(timeline.tracks);
+  timeline.durationSec = Math.min(
+    MAX_VIDEO_DURATION_SEC,
+    calculateTimelineDuration(timeline.tracks)
+  );
   return timeline;
 }
 
@@ -426,41 +460,50 @@ export class StudioJobQueue {
 
     let workingScenes = [...project.scenes];
     let firstThumb = project.thumbnailUrl;
+    const BATCH_CONCURRENCY = 4;
 
-    for (let i = 0; i < workingScenes.length; i += 1) {
+    for (let start = 0; start < workingScenes.length; start += BATCH_CONCURRENCY) {
       if (this.isCancelled(job.id)) return;
-      const scene = workingScenes[i]!;
-      const progress = Math.min(92, Math.round(((i + 0.3) / total) * 90) + 5);
+      const slice = workingScenes.slice(start, start + BATCH_CONCURRENCY);
+      const progress = Math.min(92, Math.round(((start + slice.length) / total) * 88) + 5);
 
       await store.updateJob(job.id, {
         progress,
-        stageLabel: `Generating scene ${i + 1} of ${total}: ${scene.title}`,
+        stageLabel: `Generating scenes ${start + 1}–${Math.min(
+          total,
+          start + slice.length
+        )} of ${total}`,
       });
 
-      const { videoResult, ttsResult, resolvedVoiceId, lockedCharacters } =
-        await this.generateSceneAssets(
-          { ...project, scenes: workingScenes },
-          scene.id,
-          job.userId
-        );
-
-      if (!firstThumb) firstThumb = videoResult.thumbnailUrl;
-
-      workingScenes = workingScenes.map((s) =>
-        s.id === scene.id
-          ? {
-              ...s,
-              status: 'ready' as const,
-              voiceId: resolvedVoiceId,
-              characterIds: lockedCharacters.map((c) => c.id),
-              generatedVideoUrl: videoResult.videoUrl,
-              generatedAudioUrl: ttsResult.audioUrl,
-              thumbnailUrl: videoResult.thumbnailUrl,
-              generationJobId: job.id,
-              errorMessage: undefined,
-            }
-          : s
+      const results = await Promise.all(
+        slice.map(async (scene) => {
+          const generated = await this.generateSceneAssets(
+            { ...project, scenes: workingScenes },
+            scene.id,
+            job.userId
+          );
+          return { sceneId: scene.id, ...generated };
+        })
       );
+
+      for (const res of results) {
+        if (!firstThumb) firstThumb = res.videoResult.thumbnailUrl;
+        workingScenes = workingScenes.map((s) =>
+          s.id === res.sceneId
+            ? {
+                ...s,
+                status: 'ready' as const,
+                voiceId: res.resolvedVoiceId,
+                characterIds: res.lockedCharacters.map((c) => c.id),
+                generatedVideoUrl: res.videoResult.videoUrl,
+                generatedAudioUrl: res.ttsResult.audioUrl,
+                thumbnailUrl: res.videoResult.thumbnailUrl,
+                generationJobId: job.id,
+                errorMessage: undefined,
+              }
+            : s
+        );
+      }
     }
 
     const latestProject = (await store.getProjectByIdInternal(project.id)) ?? project;
@@ -494,12 +537,13 @@ export class StudioJobQueue {
     const project = await store.getProjectByIdInternal(job.projectId);
     if (!project) throw new Error('Project not found');
 
+    const payloadObj = job.payload ?? {};
     const subtitleLanguage =
-      (job.payload.subtitleLanguage as LanguageCode | undefined) ??
+      (payloadObj.subtitleLanguage as LanguageCode | undefined) ??
       project.scriptConfig.subtitleLanguage;
     const bilingual =
-      typeof job.payload.bilingual === 'boolean'
-        ? job.payload.bilingual
+      typeof payloadObj.bilingual === 'boolean'
+        ? payloadObj.bilingual
         : project.scriptConfig.bilingualSubtitles;
 
     await store.updateJob(job.id, {
@@ -508,6 +552,7 @@ export class StudioJobQueue {
     });
 
     const sortedScenes = [...project.scenes].sort((a, b) => a.order - b.order);
+    const fittedDurations = computeFitSceneDurations(sortedScenes);
     const transcript: TranscriptSegment[] = [];
     const captionClips: TimelineClip[] = [];
 
@@ -519,7 +564,9 @@ export class StudioJobQueue {
 
     for (let i = 0; i < sortedScenes.length; i += 1) {
       const scene = sortedScenes[i]!;
-      const durationSec = Math.max(1, scene.lockedDurationSec ?? scene.estimatedDurationSec ?? 6);
+      const remainingBudget = MAX_VIDEO_DURATION_SEC - cursorSec;
+      if (remainingBudget < 0.25) break;
+      const durationSec = Math.min(remainingBudget, fittedDurations[i] ?? 5);
       const startSec = Math.round(cursorSec * 100) / 100;
       const endSec = Math.round((cursorSec + durationSec) * 100) / 100;
 
@@ -601,7 +648,10 @@ export class StudioJobQueue {
       textTrack.clips = [...captionClips, ...nonAutoCaptions];
     }
 
-    timeline.durationSec = calculateTimelineDuration(timeline.tracks);
+    timeline.durationSec = Math.min(
+      MAX_VIDEO_DURATION_SEC,
+      calculateTimelineDuration(timeline.tracks)
+    );
 
     const updatedCaptionProject = await store.updateProjectInternal(project.id, {
       transcript,
@@ -638,7 +688,7 @@ export class StudioJobQueue {
 
     const mergedConfig: ExportConfig = {
       ...project.exportConfig,
-      ...(job.payload as Partial<ExportConfig>),
+      ...((job.payload ?? {}) as Partial<ExportConfig>),
     };
 
     await store.updateProjectInternal(project.id, {

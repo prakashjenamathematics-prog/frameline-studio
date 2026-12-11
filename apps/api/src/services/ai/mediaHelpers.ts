@@ -78,8 +78,8 @@ export async function generateSyntheticSceneMp4(options: {
   if (!available) return false;
 
   const swatch = STUDIO_SCENE_SWATCHES[options.sceneIndex % STUDIO_SCENE_SWATCHES.length] ?? '0x1E293B';
-  // Keep mock scene clips lightweight (cap individual preview generation at 12s while preserving full metadata duration)
-  const renderDuration = Math.max(1.5, Math.min(12, options.durationSec));
+  // Keep mock scene clips lightweight (cap individual preview generation at 4s while preserving full metadata duration)
+  const renderDuration = Math.max(1.5, Math.min(4, options.durationSec));
   const safeFps = Math.min(30, Math.max(24, options.fps));
 
   const filterGraph = [

@@ -408,3 +408,75 @@ test('FrameLine Studio REST API full end-to-end workflow (Auth -> Characters -> 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Batch scene generation and auto-captions clamp timelines cleanly at 20-minute limit', async () => {
+  memoryStore.clear();
+  configureDataStore(true);
+
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const origin = `http://127.0.0.1:${port}`;
+  let authToken: string | null = null;
+
+  const client = new FrameLineApiClient({
+    baseUrl: `${origin}/api`,
+    getToken: () => authToken,
+  });
+
+  try {
+    const reg = await client.register({
+      name: 'Batch Tester',
+      email: 'batch.limit@frameline.studio',
+      password: 'Password123!',
+    });
+    authToken = reg.token;
+
+    const project = await client.createProject({
+      title: '20-Min Overflow Guard',
+      aspectRatio: '16:9',
+      fps: 30,
+    });
+
+    // 5 scenes locked at 260s each -> 1300s raw total (> 1200s limit)
+    const oversizedScenes = Array.from({ length: 5 }, (_, idx) => ({
+      id: `scene_over_${idx + 1}`,
+      order: idx,
+      title: `Long Scene ${idx + 1}`,
+      narrationText: `Narration segment ${idx + 1} validating 20-minute boundary.`,
+      visualPrompt: `Wide cinematic harbor shot ${idx + 1}`,
+      characterHandles: [],
+      characterIds: [],
+      camera: {
+        shotType: 'wide' as const,
+        movement: 'static' as const,
+        motionIntensity: 3,
+        lightingMood: 'natural_daylight' as const,
+        lensMm: 35,
+      },
+      estimatedDurationSec: 260,
+      lockedDurationSec: 260,
+      status: 'draft' as const,
+    }));
+
+    await client.updateProject(project.id, {
+      scenes: oversizedScenes,
+      expectedSyncVersion: project.syncVersion,
+    });
+
+    const batchJob = await client.generateAllScenes(project.id);
+    const completedBatch = await pollJobUntilDone(client, batchJob.id);
+    assert.equal(completedBatch.status, 'completed');
+
+    const captionsJob = await client.generateAutoCaptions(project.id, {});
+    const completedCaptions = await pollJobUntilDone(client, captionsJob.id);
+    assert.equal(completedCaptions.status, 'completed');
+
+    const finalProject = await client.getProject(project.id);
+    assert.ok(finalProject.timeline.durationSec <= 1200);
+    assert.equal(finalProject.scenes.every((s) => s.status === 'ready'), true);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
