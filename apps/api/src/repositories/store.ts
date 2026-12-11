@@ -35,6 +35,13 @@ export interface StoredUserRecord {
 
 export interface CreateUserInput {
   name: string;
+  firstName?: string;
+  lastName?: string;
+  country?: string;
+  birthMonth?: number;
+  birthYear?: number;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
   email?: string;
   phoneNumber?: string;
   telegramUsername?: string;
@@ -237,6 +244,13 @@ class MongooseDataStore implements DataStore {
   async createUser(input: CreateUserInput): Promise<User> {
     const doc = await UserModel.create({
       name: input.name.trim(),
+      firstName: input.firstName?.trim(),
+      lastName: input.lastName?.trim(),
+      country: input.country?.trim(),
+      birthMonth: input.birthMonth,
+      birthYear: input.birthYear,
+      emailVerified: input.emailVerified ?? false,
+      phoneVerified: input.phoneVerified ?? false,
       email: input.email ? input.email.toLowerCase().trim() : undefined,
       phoneNumber: input.phoneNumber ? input.phoneNumber.trim() : undefined,
       telegramUsername: input.telegramUsername?.trim(),
@@ -558,6 +572,13 @@ export class InMemoryDataStore implements DataStore {
       telegramUsername: input.telegramUsername?.trim(),
       authProvider: input.authProvider ?? 'email',
       name: input.name.trim(),
+      firstName: input.firstName?.trim(),
+      lastName: input.lastName?.trim(),
+      country: input.country?.trim(),
+      birthMonth: input.birthMonth,
+      birthYear: input.birthYear,
+      emailVerified: input.emailVerified ?? false,
+      phoneVerified: input.phoneVerified ?? false,
       avatarUrl: input.avatarUrl,
       role: 'creator',
       preferences: {

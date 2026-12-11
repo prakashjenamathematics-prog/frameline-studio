@@ -227,6 +227,26 @@ test('FrameLine Studio REST API full end-to-end workflow (Auth -> Characters -> 
     });
     assert.equal(appleSession.user.authProvider, 'apple');
 
+    // Adobe-style Create Account: Step 1 request email code -> Step 2 verify & create profile
+    const emailReq = await client.requestEmailVerification({
+      email: 'verified.adobe.user@gmail.com',
+    });
+    assert.ok(emailReq.devCode && emailReq.devCode.length === 6);
+    const verifiedAccount = await client.register({
+      firstName: 'Prakash',
+      lastName: 'Jena',
+      email: 'verified.adobe.user@gmail.com',
+      password: 'Password123!',
+      country: 'India',
+      birthMonth: 5,
+      birthYear: 1999,
+      emailChallengeId: emailReq.challengeId,
+      emailCode: emailReq.devCode,
+    });
+    assert.equal(verifiedAccount.user.emailVerified, true);
+    assert.equal(verifiedAccount.user.firstName, 'Prakash');
+    assert.equal(verifiedAccount.user.country, 'India');
+
     // Upload a real PNG image asset
     const uploaded = await client.uploadMediaFile({
       projectId: project.id,

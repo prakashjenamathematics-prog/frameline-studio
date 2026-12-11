@@ -8,6 +8,13 @@ export interface IUser {
   authProvider: AuthProvider;
   providerAccountId?: string;
   name: string;
+  firstName?: string;
+  lastName?: string;
+  country?: string;
+  birthMonth?: number;
+  birthYear?: number;
+  emailVerified: boolean;
+  phoneVerified: boolean;
   passwordHash?: string;
   avatarUrl?: string;
   role: 'creator' | 'editor' | 'admin';
@@ -77,6 +84,13 @@ const userSchema = new Schema<IUser>(
       minlength: 2,
       maxlength: 80,
     },
+    firstName: { type: String, trim: true, maxlength: 40 },
+    lastName: { type: String, trim: true, maxlength: 40 },
+    country: { type: String, trim: true, maxlength: 60 },
+    birthMonth: { type: Number, min: 1, max: 12 },
+    birthYear: { type: Number, min: 1900, max: 2025 },
+    emailVerified: { type: Boolean, default: false },
+    phoneVerified: { type: Boolean, default: false },
     passwordHash: {
       type: String,
       select: false,

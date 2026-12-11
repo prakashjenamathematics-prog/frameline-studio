@@ -27,6 +27,13 @@ export interface User {
   telegramUsername?: string;
   authProvider: AuthProvider;
   name: string;
+  firstName?: string;
+  lastName?: string;
+  country?: string;
+  birthMonth?: number;
+  birthYear?: number;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
   avatarUrl?: string;
   role: 'creator' | 'editor' | 'admin';
   preferences: UserPreferences;

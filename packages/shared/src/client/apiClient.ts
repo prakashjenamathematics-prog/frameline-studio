@@ -128,7 +128,31 @@ export class FrameLineApiClient {
   }
 
   // --- Auth ---
-  register(body: { name: string; email: string; password: string }): Promise<AuthSession> {
+  requestEmailVerification(body: { email: string }): Promise<{
+    challengeId: string;
+    email: string;
+    expiresInSec: number;
+    devCode?: string;
+  }> {
+    return this.request('/auth/email/request-code', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  register(body: {
+    name?: string;
+    firstName?: string;
+    lastName?: string;
+    email: string;
+    password: string;
+    country?: string;
+    birthMonth?: number;
+    birthYear?: number;
+    phoneNumber?: string;
+    emailChallengeId?: string;
+    emailCode?: string;
+  }): Promise<AuthSession> {
     return this.request<AuthSession>('/auth/register', {
       method: 'POST',
       body: JSON.stringify(body),

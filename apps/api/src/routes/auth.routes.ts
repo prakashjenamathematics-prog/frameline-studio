@@ -18,6 +18,15 @@ interface OtpChallenge {
 
 const otpChallenges = new Map<string, OtpChallenge>();
 
+interface EmailChallenge {
+  email: string;
+  codeHash: string;
+  expiresAtMs: number;
+  attempts: number;
+}
+
+const emailChallenges = new Map<string, EmailChallenge>();
+
 function normalizePhone(raw: string): string {
   const trimmed = raw.trim().replace(/[\s()-]/g, '');
   if (/^\d{10}$/.test(trimmed)) {
@@ -108,9 +117,21 @@ async function provisionStarterWorkspace(userId: string): Promise<void> {
 }
 
 const registerSchema = z.object({
-  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
+  name: z.string().trim().min(1).max(80).optional(),
+  firstName: z.string().trim().min(1).max(40).optional(),
+  lastName: z.string().trim().min(1).max(40).optional(),
   email: z.string().trim().email('Provide a valid email address'),
   password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+  country: z.string().trim().max(60).optional(),
+  birthMonth: z.number().int().min(1).max(12).optional(),
+  birthYear: z.number().int().min(1900).max(2025).optional(),
+  phoneNumber: z.string().trim().max(20).optional(),
+  emailChallengeId: z.string().trim().optional(),
+  emailCode: z.string().trim().optional(),
+});
+
+const requestEmailCodeSchema = z.object({
+  email: z.string().trim().email('Provide a valid email address'),
 });
 
 const loginSchema = z.object({
@@ -180,20 +201,90 @@ router.post(
 );
 
 router.post(
-  '/register',
+  '/email/request-code',
   asyncHandler(async (req, res) => {
-    const body = registerSchema.parse(req.body);
-    const store = getStore();
+    const body = requestEmailCodeSchema.parse(req.body);
+    const email = body.email.toLowerCase().trim();
 
-    const existing = await store.findUserByEmail(body.email);
+    const existing = await getStore().findUserByEmail(email);
     if (existing) {
       throw new AppError('An account with this email already exists.', 409, 'EMAIL_EXISTS');
     }
 
+    const challengeId = crypto.randomUUID();
+    const code = String(crypto.randomInt(100000, 999999));
+    const codeHash = crypto.createHash('sha256').update(`${challengeId}:${code}`).digest('hex');
+
+    emailChallenges.set(challengeId, {
+      email,
+      codeHash,
+      expiresAtMs: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+    });
+
+    res.json({
+      success: true,
+      data: {
+        challengeId,
+        email,
+        expiresInSec: 600,
+        ...(env.nodeEnv !== 'production' ? { devCode: code } : {}),
+      },
+    });
+  })
+);
+
+router.post(
+  '/register',
+  asyncHandler(async (req, res) => {
+    const body = registerSchema.parse(req.body);
+    const store = getStore();
+    const normalizedEmail = body.email.toLowerCase().trim();
+
+    const existing = await store.findUserByEmail(normalizedEmail);
+    if (existing) {
+      throw new AppError('An account with this email already exists.', 409, 'EMAIL_EXISTS');
+    }
+
+    let emailVerified = false;
+    if (body.emailChallengeId) {
+      const challenge = emailChallenges.get(body.emailChallengeId);
+      if (!challenge || challenge.email !== normalizedEmail) {
+        throw new AppError('Invalid or expired email verification code.', 400, 'EMAIL_CODE_INVALID');
+      }
+      if (Date.now() > challenge.expiresAtMs) {
+        emailChallenges.delete(body.emailChallengeId);
+        throw new AppError('Verification code expired. Request a new code.', 400, 'EMAIL_CODE_EXPIRED');
+      }
+      const expected = crypto
+        .createHash('sha256')
+        .update(`${body.emailChallengeId}:${body.emailCode ?? ''}`)
+        .digest('hex');
+      if (expected !== challenge.codeHash) {
+        challenge.attempts += 1;
+        throw new AppError('Incorrect 6-digit email verification code.', 401, 'EMAIL_CODE_MISMATCH');
+      }
+      emailChallenges.delete(body.emailChallengeId);
+      emailVerified = true;
+    }
+
+    const resolvedName =
+      body.name?.trim() ||
+      [body.firstName?.trim(), body.lastName?.trim()].filter(Boolean).join(' ') ||
+      normalizedEmail.split('@')[0] ||
+      'Creator';
+
     const passwordHash = await bcrypt.hash(body.password, 10);
     const user = await store.createUser({
-      name: body.name,
-      email: body.email,
+      name: resolvedName,
+      firstName: body.firstName,
+      lastName: body.lastName,
+      country: body.country,
+      birthMonth: body.birthMonth,
+      birthYear: body.birthYear,
+      phoneNumber: body.phoneNumber ? normalizePhone(body.phoneNumber) : undefined,
+      emailVerified,
+      email: normalizedEmail,
       authProvider: 'email',
       passwordHash,
     });

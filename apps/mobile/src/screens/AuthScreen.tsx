@@ -1,6 +1,6 @@
 import type { AuthProvider } from '@frameline/shared';
-import { ArrowLeft, Eye, EyeOff, Film } from 'lucide-react-native';
-import { useState } from 'react';
+import { ArrowLeft, Check, Circle, Eye, EyeOff, Film } from 'lucide-react-native';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,7 +14,13 @@ import {
 import { mobileApiClient } from '../lib/api';
 import { useMobileStore } from '../store/useMobileStore';
 
-type MobileAuthStep = 'entry' | 'email_password' | 'phone_otp' | 'social_confirm';
+type MobileAuthStep =
+  | 'entry'
+  | 'email_signin'
+  | 'create_profile'
+  | 'create_verify_email'
+  | 'phone_otp'
+  | 'social_confirm';
 
 export function AuthScreen() {
   const {
@@ -33,10 +39,17 @@ export function AuthScreen() {
   const [lookupBusy, setLookupBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const [accountExists, setAccountExists] = useState(true);
-  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [country, setCountry] = useState('India');
+  const [birthYear, setBirthYear] = useState('2000');
+
+  const [emailChallengeId, setEmailChallengeId] = useState('');
+  const [emailCode, setEmailCode] = useState('');
+  const [devEmailCode, setDevEmailCode] = useState<string | null>(null);
 
   const [normalizedPhone, setNormalizedPhone] = useState('');
   const [challengeId, setChallengeId] = useState('');
@@ -50,6 +63,18 @@ export function AuthScreen() {
   const [socialEmail, setSocialEmail] = useState('');
   const [tgUsername, setTgUsername] = useState('');
 
+  const passwordRules = useMemo(() => {
+    const hasLength = password.length >= 8;
+    const hasMixed = /[a-z]/.test(password) && /[A-Z]/.test(password);
+    const hasNumberOrSymbol = /[0-9!@#$%^&*(),.?":{}|<>]/.test(password);
+    return {
+      hasLength,
+      hasMixed,
+      hasNumberOrSymbol,
+      valid: hasLength && hasMixed && hasNumberOrSymbol,
+    };
+  }, [password]);
+
   const handleIdentifierContinue = async () => {
     const raw = identifier.trim();
     if (!raw) return;
@@ -58,9 +83,8 @@ export function AuthScreen() {
     try {
       const res = await mobileApiClient.lookupIdentifier(raw);
       if (res.kind === 'email') {
-        setIdentifier(res.identifier);
-        setAccountExists(res.exists);
-        setStep('email_password');
+        setEmail(res.identifier);
+        setStep(res.exists ? 'email_signin' : 'create_profile');
       } else {
         setNormalizedPhone(res.identifier);
         const otpRes = await requestPhoneOtp(res.identifier);
@@ -77,12 +101,42 @@ export function AuthScreen() {
     }
   };
 
-  const handleEmailSubmit = async () => {
-    if (accountExists) {
-      await login(identifier, password);
-    } else if (name.trim()) {
-      await register(name.trim(), identifier, password);
+  const handleRequestEmailCode = async () => {
+    setLocalError(null);
+    if (!passwordRules.valid) {
+      setLocalError('Meet all 3 password requirements before continuing.');
+      return;
     }
+    setLookupBusy(true);
+    try {
+      const res = await mobileApiClient.requestEmailVerification({ email });
+      setEmailChallengeId(res.challengeId);
+      setDevEmailCode(res.devCode ?? null);
+      setStep('create_verify_email');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Unable to send code');
+    } finally {
+      setLookupBusy(false);
+    }
+  };
+
+  const handleCompleteRegistration = async () => {
+    await register({
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      name: `${firstName.trim()} ${lastName.trim()}`.trim(),
+      email,
+      password,
+      country,
+      birthMonth: 1,
+      birthYear: Number(birthYear) || 2000,
+      emailChallengeId,
+      emailCode,
+    });
+  };
+
+  const handleEmailSignIn = async () => {
+    await login(email, password);
   };
 
   const handleOtpSubmit = async () => {
@@ -90,7 +144,6 @@ export function AuthScreen() {
       phoneNumber: normalizedPhone,
       challengeId,
       otp: otpCode,
-      name: name.trim() || undefined,
     });
   };
 
@@ -121,7 +174,6 @@ export function AuthScreen() {
       >
         <View className="bg-white rounded-2xl overflow-hidden border border-neutral-200">
           <View className="p-6 gap-4">
-            {/* App Logo Row */}
             <View className="flex-row items-center justify-center gap-2">
               <View className="w-7 h-7 rounded-md bg-[#001E36] items-center justify-center">
                 <Film size={15} color="#31A8FF" />
@@ -229,44 +281,26 @@ export function AuthScreen() {
               </>
             )}
 
-            {step === 'email_password' && (
+            {step === 'email_signin' && (
               <View className="gap-3">
-                <Pressable
-                  onPress={() => setStep('entry')}
-                  className="flex-row items-center gap-1"
-                >
+                <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
                   <ArrowLeft size={14} color="#4B5563" />
                   <Text className="text-xs text-neutral-600">Back</Text>
                 </Pressable>
 
-                <Text className="text-base font-bold text-neutral-900">
-                  {accountExists ? 'Enter your password' : 'Create your account'}
-                </Text>
-                <Text className="text-xs text-neutral-600">{identifier}</Text>
-
-                {!accountExists && (
-                  <TextInput
-                    value={name}
-                    onChangeText={setName}
-                    placeholder="Full name"
-                    placeholderTextColor="#9CA3AF"
-                    className="px-3 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
-                  />
-                )}
+                <Text className="text-lg font-bold text-neutral-900">Enter your password</Text>
+                <Text className="text-xs text-neutral-600">{email}</Text>
 
                 <View className="relative justify-center">
                   <TextInput
                     value={password}
                     onChangeText={setPassword}
                     secureTextEntry={!showPassword}
-                    placeholder="Password (min 6 chars)"
+                    placeholder="Password"
                     placeholderTextColor="#9CA3AF"
                     className="pl-3 pr-10 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
                   />
-                  <Pressable
-                    onPress={() => setShowPassword((p) => !p)}
-                    className="absolute right-3"
-                  >
+                  <Pressable onPress={() => setShowPassword((p) => !p)} className="absolute right-3">
                     {showPassword ? (
                       <EyeOff size={18} color="#6B7280" />
                     ) : (
@@ -275,24 +309,173 @@ export function AuthScreen() {
                   </Pressable>
                 </View>
 
-                <View className="flex-row justify-between items-center pt-1">
-                  <Pressable onPress={() => setAccountExists((v) => !v)}>
-                    <Text className="text-xs text-[#1D4ED8]">
-                      {accountExists ? 'Create account' : 'Sign in instead'}
-                    </Text>
-                  </Pressable>
+                <View className="items-end">
                   <Pressable
                     disabled={authLoading}
-                    onPress={() => void handleEmailSubmit()}
+                    onPress={() => void handleEmailSignIn()}
                     className="px-6 py-2.5 rounded-full bg-neutral-900"
                   >
                     {authLoading ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                      <Text className="text-xs font-semibold text-white">
-                        {accountExists ? 'Sign In' : 'Create'}
-                      </Text>
+                      <Text className="text-xs font-semibold text-white">Continue</Text>
                     )}
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {step === 'create_profile' && (
+              <View className="gap-3">
+                <View className="flex-row justify-between items-center">
+                  <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
+                    <ArrowLeft size={14} color="#4B5563" />
+                    <Text className="text-xs text-neutral-600">Back</Text>
+                  </Pressable>
+                  <Text className="text-[11px] text-neutral-500">Step 1 of 2</Text>
+                </View>
+
+                <Text className="text-lg font-bold text-neutral-900">Create an account</Text>
+
+                <TextInput
+                  value={email}
+                  onChangeText={setEmail}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  placeholder="Email address"
+                  placeholderTextColor="#9CA3AF"
+                  className="px-3 py-2 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                />
+
+                <View className="flex-row gap-2">
+                  <TextInput
+                    value={firstName}
+                    onChangeText={setFirstName}
+                    placeholder="First name"
+                    placeholderTextColor="#9CA3AF"
+                    className="flex-1 px-3 py-2 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                  />
+                  <TextInput
+                    value={lastName}
+                    onChangeText={setLastName}
+                    placeholder="Last name"
+                    placeholderTextColor="#9CA3AF"
+                    className="flex-1 px-3 py-2 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                  />
+                </View>
+
+                <View className="relative justify-center">
+                  <TextInput
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                    placeholder="Strong password"
+                    placeholderTextColor="#9CA3AF"
+                    className="pl-3 pr-10 py-2 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                  />
+                  <Pressable onPress={() => setShowPassword((p) => !p)} className="absolute right-3">
+                    {showPassword ? (
+                      <EyeOff size={18} color="#6B7280" />
+                    ) : (
+                      <Eye size={18} color="#6B7280" />
+                    )}
+                  </Pressable>
+                </View>
+
+                <View className="gap-1">
+                  {[
+                    { ok: passwordRules.hasLength, label: 'At least 8 characters' },
+                    { ok: passwordRules.hasMixed, label: 'Uppercase & lowercase letters' },
+                    { ok: passwordRules.hasNumberOrSymbol, label: 'Number or symbol' },
+                  ].map((r) => (
+                    <View key={r.label} className="flex-row items-center gap-1.5">
+                      {r.ok ? (
+                        <Check size={13} color="#16A34A" />
+                      ) : (
+                        <Circle size={12} color="#9CA3AF" />
+                      )}
+                      <Text className={`text-[11px] ${r.ok ? 'text-emerald-700' : 'text-neutral-500'}`}>
+                        {r.label}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+
+                <View className="flex-row gap-2">
+                  <TextInput
+                    value={birthYear}
+                    onChangeText={setBirthYear}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    placeholder="Birth year"
+                    placeholderTextColor="#9CA3AF"
+                    className="flex-1 px-3 py-2 text-xs text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                  />
+                  <TextInput
+                    value={country}
+                    onChangeText={setCountry}
+                    placeholder="Country"
+                    placeholderTextColor="#9CA3AF"
+                    className="flex-1 px-3 py-2 text-xs text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                  />
+                </View>
+
+                <View className="items-end">
+                  <Pressable
+                    disabled={lookupBusy}
+                    onPress={() => void handleRequestEmailCode()}
+                    className="px-6 py-2.5 rounded-full bg-neutral-900"
+                  >
+                    <Text className="text-xs font-semibold text-white">
+                      {lookupBusy ? 'Sending...' : 'Continue'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {step === 'create_verify_email' && (
+              <View className="gap-3">
+                <View className="flex-row justify-between items-center">
+                  <Pressable
+                    onPress={() => setStep('create_profile')}
+                    className="flex-row items-center gap-1"
+                  >
+                    <ArrowLeft size={14} color="#4B5563" />
+                    <Text className="text-xs text-neutral-600">Back</Text>
+                  </Pressable>
+                  <Text className="text-[11px] text-neutral-500">Step 2 of 2</Text>
+                </View>
+
+                <Text className="text-lg font-bold text-neutral-900">Verify your email</Text>
+                <Text className="text-xs text-neutral-600">Code sent to {email}</Text>
+
+                {devEmailCode && (
+                  <View className="px-3 py-2 rounded bg-neutral-100 border border-neutral-300">
+                    <Text className="text-xs text-neutral-700">
+                      Verification code:{' '}
+                      <Text className="font-mono font-bold text-neutral-900">{devEmailCode}</Text>
+                    </Text>
+                  </View>
+                )}
+
+                <TextInput
+                  value={emailCode}
+                  onChangeText={(t) => setEmailCode(t.replace(/\D/g, ''))}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  placeholder="6-digit code"
+                  placeholderTextColor="#9CA3AF"
+                  className="px-3 py-2.5 text-sm font-mono text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                />
+
+                <View className="items-end">
+                  <Pressable
+                    disabled={authLoading || emailCode.length !== 6}
+                    onPress={() => void handleCompleteRegistration()}
+                    className="px-6 py-2.5 rounded-full bg-neutral-900"
+                  >
+                    <Text className="text-xs font-semibold text-white">Create account</Text>
                   </Pressable>
                 </View>
               </View>
@@ -300,10 +483,7 @@ export function AuthScreen() {
 
             {step === 'phone_otp' && (
               <View className="gap-3">
-                <Pressable
-                  onPress={() => setStep('entry')}
-                  className="flex-row items-center gap-1"
-                >
+                <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
                   <ArrowLeft size={14} color="#4B5563" />
                   <Text className="text-xs text-neutral-600">Back</Text>
                 </Pressable>
@@ -342,10 +522,7 @@ export function AuthScreen() {
 
             {step === 'social_confirm' && (
               <View className="gap-3">
-                <Pressable
-                  onPress={() => setStep('entry')}
-                  className="flex-row items-center gap-1"
-                >
+                <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
                   <ArrowLeft size={14} color="#4B5563" />
                   <Text className="text-xs text-neutral-600">Back</Text>
                 </Pressable>
@@ -404,9 +581,17 @@ export function AuthScreen() {
           </View>
 
           <View className="bg-neutral-100 border-t border-neutral-200 px-6 py-3">
-            <Text className="text-[11px] text-center text-neutral-600">
-              Google, Facebook, Telegram, Mobile OTP &amp; Email ID
-            </Text>
+            {step === 'entry' ? (
+              <Pressable onPress={() => setStep('create_profile')}>
+                <Text className="text-[11px] text-center text-neutral-700">
+                  New to FrameLine? <Text className="underline font-semibold">Create an account</Text>
+                </Text>
+              </Pressable>
+            ) : (
+              <Text className="text-[11px] text-center text-neutral-600">
+                Google, Facebook, Telegram, Apple, Mobile OTP &amp; Email
+              </Text>
+            )}
           </View>
         </View>
       </ScrollView>

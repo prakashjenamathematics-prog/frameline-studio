@@ -40,7 +40,19 @@ interface MobileStudioState {
   completeGuide: () => Promise<void>;
   hydrateSession: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
+  register: (input: {
+    name?: string;
+    firstName?: string;
+    lastName?: string;
+    email: string;
+    password: string;
+    country?: string;
+    birthMonth?: number;
+    birthYear?: number;
+    phoneNumber?: string;
+    emailChallengeId?: string;
+    emailCode?: string;
+  }) => Promise<void>;
   requestPhoneOtp: (phoneNumber: string) => Promise<{
     challengeId: string;
     phoneNumber: string;
@@ -204,10 +216,10 @@ export const useMobileStore = create<MobileStudioState>((set, get) => ({
     }
   },
 
-  register: async (name, email, password) => {
+  register: async (input) => {
     set({ authLoading: true, authError: null });
     try {
-      const session = await mobileApiClient.register({ name, email, password });
+      const session = await mobileApiClient.register(input);
       await setMobileToken(session.token);
       set({
         user: session.user,
