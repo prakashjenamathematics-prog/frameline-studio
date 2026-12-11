@@ -732,7 +732,8 @@ export function AuthScreen() {
                   {oauthSetupPrompt.provider} OAuth Setup Required
                 </div>
                 <p className="text-[11px] text-amber-900 leading-relaxed">
-                  To authenticate directly on {oauthSetupPrompt.provider}, add{' '}
+                  To authenticate directly on{' '}
+                  <span className="capitalize font-medium">{oauthSetupPrompt.provider}</span>, add{' '}
                   <span className="font-timecode font-semibold">
                     {oauthSetupPrompt.provider === 'google'
                       ? 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET'

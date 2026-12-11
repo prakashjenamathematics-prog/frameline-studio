@@ -169,7 +169,10 @@ const preferencesSchema = z.object({
 function resolveRequestOrigin(req: Request): string {
   const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
   const host = req.get('x-forwarded-host') || req.get('host');
-  return host ? `${proto}://${host}` : env.publicApiUrl;
+  if (!host || host === `127.0.0.1:${env.port}`) {
+    return env.publicApiUrl;
+  }
+  return `${proto}://${host}`;
 }
 
 function resolveDefaultFrontendReturnUrl(req: Request): string {
