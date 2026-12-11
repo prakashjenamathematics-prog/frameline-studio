@@ -1,6 +1,6 @@
 import type { AuthProvider } from '@frameline/shared';
 import { ArrowLeft, Check, Circle, Eye, EyeOff, Film } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -16,11 +16,11 @@ import { MOBILE_API_BASE_URL, mobileApiClient } from '../lib/api';
 import { useMobileStore } from '../store/useMobileStore';
 
 type MobileAuthStep =
-  | 'entry'
-  | 'email_signin'
+  | 'signin'
   | 'create_profile'
   | 'create_verify_email'
-  | 'phone_otp';
+  | 'phone_otp'
+  | 'social_confirm';
 
 export function AuthScreen() {
   const {
@@ -28,21 +28,26 @@ export function AuthScreen() {
     register,
     requestPhoneOtp,
     verifyPhoneOtp,
+    oauthLogin,
     authLoading,
     authError,
-    oauthSetupPrompt,
     clearOauthSetupPrompt,
   } = useMobileStore();
 
-  const [step, setStep] = useState<MobileAuthStep>('entry');
-  const [showMore, setShowMore] = useState(false);
-  const [identifier, setIdentifier] = useState('');
-  const [lookupBusy, setLookupBusy] = useState(false);
+  const [step, setStep] = useState<MobileAuthStep>('signin');
+  const [providerReadiness, setProviderReadiness] = useState<Record<
+    string,
+    { configured: boolean }
+  > | null>(null);
+
+  const [loginId, setLoginId] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [country, setCountry] = useState('India');
@@ -57,13 +62,19 @@ export function AuthScreen() {
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
 
-  const openProviderLogin = (provider: Exclude<AuthProvider, 'email' | 'phone'>) => {
-    setLocalError(null);
-    clearOauthSetupPrompt();
-    const apiBase = MOBILE_API_BASE_URL.replace(/\/+$/, '');
-    const returnTo = encodeURIComponent('frameline://auth');
-    void Linking.openURL(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
-  };
+  const [socialProvider, setSocialProvider] = useState<
+    Exclude<AuthProvider, 'email' | 'phone'>
+  >('google');
+  const [socialName, setSocialName] = useState('');
+  const [socialEmail, setSocialEmail] = useState('');
+  const [tgUsername, setTgUsername] = useState('');
+
+  useEffect(() => {
+    void mobileApiClient
+      .getAuthProviders()
+      .then((data) => setProviderReadiness(data))
+      .catch(() => undefined);
+  }, []);
 
   const passwordRules = useMemo(() => {
     const hasLength = password.length >= 8;
@@ -77,30 +88,38 @@ export function AuthScreen() {
     };
   }, [password]);
 
-  const handleIdentifierContinue = async () => {
-    const raw = identifier.trim();
-    if (!raw) return;
+  const handleSignIn = async () => {
     setLocalError(null);
-    setLookupBusy(true);
-    try {
-      const res = await mobileApiClient.lookupIdentifier(raw);
-      if (res.kind === 'email') {
-        setEmail(res.identifier);
-        setStep(res.exists ? 'email_signin' : 'create_profile');
-      } else {
-        setNormalizedPhone(res.identifier);
-        const otpRes = await requestPhoneOtp(res.identifier);
-        if (otpRes) {
-          setChallengeId(otpRes.challengeId);
-          setDevOtpHint(otpRes.devOtp ?? null);
-          setStep('phone_otp');
-        }
-      }
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Lookup failed');
-    } finally {
-      setLookupBusy(false);
+    if (!loginId.trim() || !loginPassword) return;
+    await login(loginId.trim(), loginPassword);
+  };
+
+  const handleSendOtp = async () => {
+    if (!loginId.trim()) {
+      setLocalError('Enter your mobile number in the ID field first.');
+      return;
     }
+    setLocalError(null);
+    const otpRes = await requestPhoneOtp(loginId.trim());
+    if (otpRes) {
+      setNormalizedPhone(otpRes.phoneNumber);
+      setChallengeId(otpRes.challengeId);
+      setDevOtpHint(otpRes.devOtp ?? null);
+      setStep('phone_otp');
+    }
+  };
+
+  const handleSocialIconTap = (provider: Exclude<AuthProvider, 'email' | 'phone'>) => {
+    setLocalError(null);
+    clearOauthSetupPrompt();
+    if (providerReadiness?.[provider]?.configured) {
+      const apiBase = MOBILE_API_BASE_URL.replace(/\/+$/, '');
+      const returnTo = encodeURIComponent('frameline://auth');
+      void Linking.openURL(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
+      return;
+    }
+    setSocialProvider(provider);
+    setStep('social_confirm');
   };
 
   const handleRequestEmailCode = async () => {
@@ -109,7 +128,7 @@ export function AuthScreen() {
       setLocalError('Meet all 3 password requirements before continuing.');
       return;
     }
-    setLookupBusy(true);
+    setBusy(true);
     try {
       const res = await mobileApiClient.requestEmailVerification({ email });
       setEmailChallengeId(res.challengeId);
@@ -118,7 +137,7 @@ export function AuthScreen() {
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Unable to send code');
     } finally {
-      setLookupBusy(false);
+      setBusy(false);
     }
   };
 
@@ -137,15 +156,22 @@ export function AuthScreen() {
     });
   };
 
-  const handleEmailSignIn = async () => {
-    await login(email, password);
-  };
-
   const handleOtpSubmit = async () => {
     await verifyPhoneOtp({
       phoneNumber: normalizedPhone,
       challengeId,
       otp: otpCode,
+    });
+  };
+
+  const handleSocialSubmit = async () => {
+    if (!socialName.trim()) return;
+    await oauthLogin({
+      provider: socialProvider,
+      name: socialName.trim(),
+      email: socialProvider !== 'telegram' ? socialEmail.trim() || undefined : undefined,
+      telegramUsername:
+        socialProvider === 'telegram' ? tgUsername.trim() || undefined : undefined,
     });
   };
 
@@ -172,55 +198,71 @@ export function AuthScreen() {
               <Text className="text-sm font-semibold text-neutral-900">FrameLine Studio</Text>
             </View>
 
-            {step === 'entry' && (
+            {step === 'signin' && (
               <>
-                <Text className="text-xl font-bold text-center text-neutral-900">
-                  Sign in or create an account
-                </Text>
+                <View className="items-center gap-1">
+                  <Text className="text-xl font-bold text-neutral-900">Sign in</Text>
+                  <Text className="text-xs text-neutral-600">
+                    Sign in with your ID and password
+                  </Text>
+                </View>
 
-                <View className="gap-2.5">
+                <View className="gap-3">
+                  <View className="gap-1">
+                    <Text className="text-xs font-medium text-neutral-700">
+                      Email ID or Mobile number
+                    </Text>
+                    <TextInput
+                      value={loginId}
+                      onChangeText={setLoginId}
+                      autoCapitalize="none"
+                      placeholder="name@example.com or +91 9876543210"
+                      placeholderTextColor="#9CA3AF"
+                      className="px-3 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                    />
+                  </View>
+
+                  <View className="gap-1">
+                    <View className="flex-row justify-between items-center">
+                      <Text className="text-xs font-medium text-neutral-700">Password</Text>
+                      <Pressable onPress={() => void handleSendOtp()}>
+                        <Text className="text-[11px] font-medium text-[#1D4ED8]">
+                          Sign in with OTP
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <View className="relative justify-center">
+                      <TextInput
+                        value={loginPassword}
+                        onChangeText={setLoginPassword}
+                        secureTextEntry={!showPassword}
+                        placeholder="Enter your password"
+                        placeholderTextColor="#9CA3AF"
+                        className="pl-3 pr-10 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                      />
+                      <Pressable
+                        onPress={() => setShowPassword((p) => !p)}
+                        className="absolute right-3"
+                      >
+                        {showPassword ? (
+                          <EyeOff size={18} color="#6B7280" />
+                        ) : (
+                          <Eye size={18} color="#6B7280" />
+                        )}
+                      </Pressable>
+                    </View>
+                  </View>
+
                   <Pressable
-                    onPress={() => openProviderLogin('google')}
-                    className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
+                    disabled={authLoading}
+                    onPress={() => void handleSignIn()}
+                    className="py-3 rounded-full bg-neutral-900 items-center"
                   >
-                    <Text className="text-sm font-medium text-neutral-800">
-                      Continue with Google
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => openProviderLogin('facebook')}
-                    className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
-                  >
-                    <Text className="text-sm font-medium text-neutral-800">
-                      Continue with Facebook
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => openProviderLogin('telegram')}
-                    className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
-                  >
-                    <Text className="text-sm font-medium text-neutral-800">
-                      Continue with Telegram
-                    </Text>
-                  </Pressable>
-
-                  {showMore && (
-                    <Pressable
-                      onPress={() => openProviderLogin('apple')}
-                      className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
-                    >
-                      <Text className="text-sm font-medium text-neutral-800">
-                        Continue with Apple
-                      </Text>
-                    </Pressable>
-                  )}
-
-                  <Pressable onPress={() => setShowMore((v) => !v)} className="items-center py-1">
-                    <Text className="text-xs font-medium text-[#1D4ED8]">
-                      {showMore ? 'Show less' : 'View more'}
-                    </Text>
+                    {authLoading ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text className="text-sm font-semibold text-white">Sign In</Text>
+                    )}
                   </Pressable>
                 </View>
 
@@ -230,84 +272,42 @@ export function AuthScreen() {
                   <View className="flex-1 h-px bg-neutral-200" />
                 </View>
 
-                <View className="gap-2">
-                  <Text className="text-sm font-semibold text-neutral-900">
-                    Continue with email
-                  </Text>
-                  <Text className="text-xs text-neutral-600">
-                    Email address or phone number
-                  </Text>
-                  <TextInput
-                    value={identifier}
-                    onChangeText={setIdentifier}
-                    autoCapitalize="none"
-                    placeholder="name@example.com or +91 9876543210"
-                    placeholderTextColor="#9CA3AF"
-                    className="px-3 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
-                  />
-                  <View className="items-end pt-1">
+                <View className="gap-2.5 items-center">
+                  <Text className="text-xs text-neutral-600">Sign up or continue with</Text>
+                  <View className="flex-row gap-3">
                     <Pressable
-                      disabled={lookupBusy || authLoading}
-                      onPress={() => void handleIdentifierContinue()}
-                      className="px-6 py-2.5 rounded-full bg-neutral-900"
+                      onPress={() => handleSocialIconTap('google')}
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white items-center justify-center"
                     >
-                      <Text className="text-xs font-semibold text-white">
-                        {lookupBusy ? 'Checking...' : 'Continue'}
-                      </Text>
+                      <Text className="text-base font-bold text-[#4285F4]">G</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleSocialIconTap('facebook')}
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white items-center justify-center"
+                    >
+                      <Text className="text-base font-bold text-[#1877F2]">f</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleSocialIconTap('telegram')}
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white items-center justify-center"
+                    >
+                      <Text className="text-sm font-bold text-[#26A5E4]">TG</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleSocialIconTap('apple')}
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white items-center justify-center"
+                    >
+                      <Text className="text-xs font-bold text-neutral-900"></Text>
                     </Pressable>
                   </View>
                 </View>
               </>
             )}
 
-            {step === 'email_signin' && (
-              <View className="gap-3">
-                <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
-                  <ArrowLeft size={14} color="#4B5563" />
-                  <Text className="text-xs text-neutral-600">Back</Text>
-                </Pressable>
-
-                <Text className="text-lg font-bold text-neutral-900">Enter your password</Text>
-                <Text className="text-xs text-neutral-600">{email}</Text>
-
-                <View className="relative justify-center">
-                  <TextInput
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry={!showPassword}
-                    placeholder="Password"
-                    placeholderTextColor="#9CA3AF"
-                    className="pl-3 pr-10 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
-                  />
-                  <Pressable onPress={() => setShowPassword((p) => !p)} className="absolute right-3">
-                    {showPassword ? (
-                      <EyeOff size={18} color="#6B7280" />
-                    ) : (
-                      <Eye size={18} color="#6B7280" />
-                    )}
-                  </Pressable>
-                </View>
-
-                <View className="items-end">
-                  <Pressable
-                    disabled={authLoading}
-                    onPress={() => void handleEmailSignIn()}
-                    className="px-6 py-2.5 rounded-full bg-neutral-900"
-                  >
-                    {authLoading ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Text className="text-xs font-semibold text-white">Continue</Text>
-                    )}
-                  </Pressable>
-                </View>
-              </View>
-            )}
-
             {step === 'create_profile' && (
               <View className="gap-3">
                 <View className="flex-row justify-between items-center">
-                  <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
+                  <Pressable onPress={() => setStep('signin')} className="flex-row items-center gap-1">
                     <ArrowLeft size={14} color="#4B5563" />
                     <Text className="text-xs text-neutral-600">Back</Text>
                   </Pressable>
@@ -401,12 +401,12 @@ export function AuthScreen() {
 
                 <View className="items-end">
                   <Pressable
-                    disabled={lookupBusy}
+                    disabled={busy}
                     onPress={() => void handleRequestEmailCode()}
                     className="px-6 py-2.5 rounded-full bg-neutral-900"
                   >
                     <Text className="text-xs font-semibold text-white">
-                      {lookupBusy ? 'Sending...' : 'Continue'}
+                      {busy ? 'Sending...' : 'Continue'}
                     </Text>
                   </Pressable>
                 </View>
@@ -462,7 +462,7 @@ export function AuthScreen() {
 
             {step === 'phone_otp' && (
               <View className="gap-3">
-                <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
+                <Pressable onPress={() => setStep('signin')} className="flex-row items-center gap-1">
                   <ArrowLeft size={14} color="#4B5563" />
                   <Text className="text-xs text-neutral-600">Back</Text>
                 </Pressable>
@@ -499,14 +499,56 @@ export function AuthScreen() {
               </View>
             )}
 
-            {oauthSetupPrompt && (
-              <View className="p-3 rounded-md bg-amber-50 border border-amber-200 gap-1">
-                <Text className="text-xs font-semibold text-amber-950 capitalize">
-                  Configure {oauthSetupPrompt.provider} OAuth keys in API .env
+            {step === 'social_confirm' && (
+              <View className="gap-3">
+                <Pressable onPress={() => setStep('signin')} className="flex-row items-center gap-1">
+                  <ArrowLeft size={14} color="#4B5563" />
+                  <Text className="text-xs text-neutral-600">Back</Text>
+                </Pressable>
+                <Text className="text-base font-bold text-neutral-900 capitalize">
+                  Continue with {socialProvider === 'google' ? 'Google' : socialProvider}
                 </Text>
-                <Text className="text-[11px] font-mono text-amber-900">
-                  Callback: {oauthSetupPrompt.callbackUrl}
-                </Text>
+
+                <TextInput
+                  value={socialName}
+                  onChangeText={setSocialName}
+                  placeholder="Full name"
+                  placeholderTextColor="#9CA3AF"
+                  className="px-3 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                />
+
+                {socialProvider === 'telegram' ? (
+                  <TextInput
+                    value={tgUsername}
+                    onChangeText={setTgUsername}
+                    autoCapitalize="none"
+                    placeholder="@telegram_username"
+                    placeholderTextColor="#9CA3AF"
+                    className="px-3 py-2.5 text-sm font-mono text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                  />
+                ) : (
+                  <TextInput
+                    value={socialEmail}
+                    onChangeText={setSocialEmail}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    placeholder={
+                      socialProvider === 'google' ? 'name@gmail.com' : 'name@example.com'
+                    }
+                    placeholderTextColor="#9CA3AF"
+                    className="px-3 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
+                  />
+                )}
+
+                <View className="items-end">
+                  <Pressable
+                    disabled={authLoading}
+                    onPress={() => void handleSocialSubmit()}
+                    className="px-6 py-2.5 rounded-full bg-neutral-900"
+                  >
+                    <Text className="text-xs font-semibold text-white">Continue</Text>
+                  </Pressable>
+                </View>
               </View>
             )}
 
@@ -518,7 +560,7 @@ export function AuthScreen() {
           </View>
 
           <View className="bg-neutral-100 border-t border-neutral-200 px-6 py-3">
-            {step === 'entry' ? (
+            {step === 'signin' ? (
               <Pressable onPress={() => setStep('create_profile')}>
                 <Text className="text-[11px] text-center text-neutral-700">
                   New to FrameLine? <Text className="underline font-semibold">Create an account</Text>
@@ -526,7 +568,7 @@ export function AuthScreen() {
               </Pressable>
             ) : (
               <Text className="text-[11px] text-center text-neutral-600">
-                Google, Facebook, Telegram, Apple, Mobile OTP &amp; Email
+                ID &amp; Password, Google, Facebook, Telegram or Apple
               </Text>
             )}
           </View>

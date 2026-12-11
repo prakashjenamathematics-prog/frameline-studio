@@ -1,15 +1,15 @@
 import type { AuthProvider } from '@frameline/shared';
 import { ArrowLeft, Check, Circle, Eye, EyeOff, Film } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { API_BASE_URL, apiClient } from '../../lib/api';
 import { useStudioStore } from '../../store/useStudioStore';
 
 type CardStep =
-  | 'entry'
-  | 'email_signin'
+  | 'signin'
   | 'create_profile'
   | 'create_verify_email'
-  | 'phone_otp';
+  | 'phone_otp'
+  | 'social_confirm';
 
 const MONTHS = [
   'January',
@@ -42,7 +42,7 @@ const COUNTRIES = [
 
 function GoogleLogo() {
   return (
-    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
       <path
         fill="#4285F4"
         d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z"
@@ -65,7 +65,7 @@ function GoogleLogo() {
 
 function FacebookLogo() {
   return (
-    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
       <circle cx="12" cy="12" r="12" fill="#1877F2" />
       <path
         fill="#FFFFFF"
@@ -77,7 +77,7 @@ function FacebookLogo() {
 
 function TelegramLogo() {
   return (
-    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
       <circle cx="12" cy="12" r="12" fill="#26A5E4" />
       <path
         fill="#FFFFFF"
@@ -89,7 +89,7 @@ function TelegramLogo() {
 
 function AppleLogo() {
   return (
-    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-neutral-900" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="w-5 h-5 fill-neutral-900" aria-hidden="true">
       <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
     </svg>
   );
@@ -101,41 +101,59 @@ export function AuthScreen() {
     register,
     requestPhoneOtp,
     verifyPhoneOtp,
+    oauthLogin,
     authLoading,
     authError,
-    oauthSetupPrompt,
     clearOauthSetupPrompt,
   } = useStudioStore();
 
-  const [step, setStep] = useState<CardStep>('entry');
-  const [showMoreProviders, setShowMoreProviders] = useState(false);
+  const [step, setStep] = useState<CardStep>('signin');
+  const [providerReadiness, setProviderReadiness] = useState<Record<
+    string,
+    { configured: boolean }
+  > | null>(null);
 
-  const [identifier, setIdentifier] = useState('');
-  const [lookupBusy, setLookupBusy] = useState(false);
+  // Main ID + Password Sign In
+  const [loginId, setLoginId] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  // Sign-In & Create-Account fields (Adobe Account setup)
+  // Adobe Create Account (Step 1 & 2)
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [birthMonth, setBirthMonth] = useState<number>(1);
   const [birthYear, setBirthYear] = useState<number>(2000);
   const [country, setCountry] = useState('India');
   const [optionalPhone, setOptionalPhone] = useState('');
-
-  // Email verification step
   const [emailChallengeId, setEmailChallengeId] = useState('');
   const [emailCode, setEmailCode] = useState('');
   const [devEmailCode, setDevEmailCode] = useState<string | null>(null);
 
-  // Mobile OTP sign-in step
+  // Mobile OTP Sign-In
   const [normalizedPhone, setNormalizedPhone] = useState('');
   const [phoneChallengeId, setPhoneChallengeId] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [phoneDisplayName, setPhoneDisplayName] = useState('');
+
+  // Quick Social Sign-Up / Sign-In fallback when live OAuth credentials are not configured in .env
+  const [socialProvider, setSocialProvider] = useState<
+    Exclude<AuthProvider, 'email' | 'phone'>
+  >('google');
+  const [socialName, setSocialName] = useState('');
+  const [socialEmail, setSocialEmail] = useState('');
+  const [telegramUsername, setTelegramUsername] = useState('');
+
+  useEffect(() => {
+    void apiClient
+      .getAuthProviders()
+      .then((data) => setProviderReadiness(data))
+      .catch(() => undefined);
+  }, []);
 
   const passwordRules = useMemo(() => {
     const hasLength = password.length >= 8;
@@ -149,47 +167,54 @@ export function AuthScreen() {
     };
   }, [password]);
 
-  const handleIdentifierContinue = async (e: FormEvent) => {
+  const handleSignInSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const raw = identifier.trim();
-    if (!raw) return;
     setLocalError(null);
-    setLookupBusy(true);
+    if (!loginId.trim() || !loginPassword) return;
+    await login(loginId.trim(), loginPassword);
+  };
 
-    try {
-      const result = await apiClient.lookupIdentifier(raw);
-      if (result.kind === 'email') {
-        setEmail(result.identifier);
-        setStep(result.exists ? 'email_signin' : 'create_profile');
-      } else {
-        setNormalizedPhone(result.identifier);
-        const otpRes = await requestPhoneOtp(result.identifier);
-        if (otpRes) {
-          setPhoneChallengeId(otpRes.challengeId);
-          setDevOtpHint(otpRes.devOtp ?? null);
-          setStep('phone_otp');
-        }
-      }
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Unable to check account.');
-    } finally {
-      setLookupBusy(false);
+  const handleSendPhoneOtp = async () => {
+    const raw = loginId.trim();
+    if (!raw) {
+      setLocalError('Enter your mobile number in the ID box first.');
+      return;
+    }
+    setLocalError(null);
+    const otpRes = await requestPhoneOtp(raw);
+    if (otpRes) {
+      setNormalizedPhone(otpRes.phoneNumber);
+      setPhoneChallengeId(otpRes.challengeId);
+      setDevOtpHint(otpRes.devOtp ?? null);
+      setStep('phone_otp');
     }
   };
 
-  const handleEmailSignIn = async (e: FormEvent) => {
-    e.preventDefault();
-    await login(email, password);
+  const handleSocialIconClick = (provider: Exclude<AuthProvider, 'email' | 'phone'>) => {
+    setLocalError(null);
+    clearOauthSetupPrompt();
+
+    // If real OAuth credentials are configured on backend, open the official Google / Facebook / Telegram / Apple page!
+    if (providerReadiness?.[provider]?.configured) {
+      const apiBase = API_BASE_URL.replace(/\/+$/, '');
+      const returnTo = encodeURIComponent(`${window.location.origin}/`);
+      window.location.assign(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
+      return;
+    }
+
+    // Otherwise open clean inline sign-up / sign-in confirmation card for that provider
+    setSocialProvider(provider);
+    setStep('social_confirm');
   };
 
   const handleRequestEmailVerification = async (e: FormEvent) => {
     e.preventDefault();
     setLocalError(null);
     if (!passwordRules.valid) {
-      setLocalError('Please meet all 3 password requirements before continuing.');
+      setLocalError('Please meet all 3 password requirements.');
       return;
     }
-    setLookupBusy(true);
+    setBusy(true);
     try {
       const res = await apiClient.requestEmailVerification({ email });
       setEmailChallengeId(res.challengeId);
@@ -198,7 +223,7 @@ export function AuthScreen() {
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Unable to send verification code.');
     } finally {
-      setLookupBusy(false);
+      setBusy(false);
     }
   };
 
@@ -229,12 +254,15 @@ export function AuthScreen() {
     });
   };
 
-  const startSocial = (provider: Exclude<AuthProvider, 'email' | 'phone'>) => {
-    setLocalError(null);
-    clearOauthSetupPrompt();
-    const apiBase = API_BASE_URL.replace(/\/+$/, '');
-    const returnTo = encodeURIComponent(`${window.location.origin}/`);
-    window.location.assign(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
+  const handleSocialSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await oauthLogin({
+      provider: socialProvider,
+      name: socialName.trim(),
+      email: socialProvider !== 'telegram' ? socialEmail.trim() || undefined : undefined,
+      telegramUsername:
+        socialProvider === 'telegram' ? telegramUsername.trim() || undefined : undefined,
+    });
   };
 
   const combinedError = localError || authError;
@@ -247,7 +275,7 @@ export function AuthScreen() {
         backgroundImage: 'linear-gradient(125deg, #476A99 0%, #2B4263 48%, #1C2B42 100%)',
       }}
     >
-      {/* Top Minimal White Brand Header */}
+      {/* Minimal White Brand Top Bar */}
       <header className="h-12 px-6 bg-white border-b border-neutral-200 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded bg-[#001E36] text-[#31A8FF] flex items-center justify-center text-[11px] font-bold">
@@ -262,9 +290,9 @@ export function AuthScreen() {
         </span>
       </header>
 
-      {/* Centered White Adobe-Style Sign-In / Account Creation Card */}
+      {/* Centered White Sign-In Card */}
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-        <div className="w-full max-w-[440px] bg-white rounded-2xl shadow-2xl overflow-hidden border border-neutral-200">
+        <div className="w-full max-w-[420px] bg-white rounded-2xl shadow-2xl overflow-hidden border border-neutral-200">
           <div className="px-8 pt-7 pb-6 space-y-5">
             {/* App Logo Row */}
             <div className="flex items-center justify-center gap-2">
@@ -274,166 +302,144 @@ export function AuthScreen() {
               <span className="text-sm font-semibold text-neutral-900">FrameLine Studio</span>
             </div>
 
-            {step === 'entry' && (
+            {step === 'signin' && (
               <>
-                <h1 className="text-[22px] font-bold text-center text-neutral-900 tracking-tight">
-                  Sign in or create an account
-                </h1>
-
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => startSocial('google')}
-                    className="w-full py-2.5 px-4 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center gap-2.5 text-sm font-medium text-neutral-800"
-                  >
-                    <GoogleLogo />
-                    <span>Continue with Google</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => startSocial('facebook')}
-                    className="w-full py-2.5 px-4 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center gap-2.5 text-sm font-medium text-neutral-800"
-                  >
-                    <FacebookLogo />
-                    <span>Continue with Facebook</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => startSocial('telegram')}
-                    className="w-full py-2.5 px-4 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center gap-2.5 text-sm font-medium text-neutral-800"
-                  >
-                    <TelegramLogo />
-                    <span>Continue with Telegram</span>
-                  </button>
-
-                  {showMoreProviders && (
-                    <button
-                      type="button"
-                      onClick={() => startSocial('apple')}
-                      className="w-full py-2.5 px-4 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center gap-2.5 text-sm font-medium text-neutral-800"
-                    >
-                      <AppleLogo />
-                      <span>Continue with Apple</span>
-                    </button>
-                  )}
-
-                  <div className="text-center pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowMoreProviders((v) => !v)}
-                      className="text-xs font-medium text-[#1D4ED8] hover:underline"
-                    >
-                      {showMoreProviders ? 'Show less' : 'View more'}
-                    </button>
-                  </div>
+                <div className="text-center space-y-1">
+                  <h1 className="text-[22px] font-bold text-neutral-900 tracking-tight">
+                    Sign in
+                  </h1>
+                  <p className="text-xs text-neutral-600">
+                    Sign in with your ID and password
+                  </p>
                 </div>
 
+                {/* Primary ID & Password Sign-In Form */}
+                <form onSubmit={handleSignInSubmit} className="space-y-3.5">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-neutral-700">
+                      Email ID or Mobile number
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={loginId}
+                      onChange={(e) => setLoginId(e.target.value)}
+                      placeholder="name@example.com or +91 9876543210"
+                      className="w-full px-3 py-2.5 text-sm bg-white text-neutral-900 border border-neutral-400 rounded-md focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-medium text-neutral-700">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleSendPhoneOtp()}
+                        className="text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                      >
+                        Sign in with OTP
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        className="w-full pl-3 pr-10 py-2.5 text-sm bg-white text-neutral-900 border border-neutral-400 rounded-md focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB]"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((p) => !p)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-800"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="w-full py-2.5 rounded-full bg-neutral-900 hover:bg-black disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+                  >
+                    {authLoading ? 'Signing in...' : 'Sign In'}
+                  </button>
+                </form>
+
+                {/* Or Divider */}
                 <div className="flex items-center gap-3">
                   <div className="flex-1 h-px bg-neutral-200" />
                   <span className="text-xs text-neutral-500">Or</span>
                   <div className="flex-1 h-px bg-neutral-200" />
                 </div>
 
-                <form onSubmit={handleIdentifierContinue} className="space-y-3">
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold text-neutral-900">
-                      Continue with email
-                    </div>
-                    <label className="block text-xs text-neutral-600">
-                      Email address or phone number
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="name@example.com or +91 9876543210"
-                      className="w-full px-3 py-2.5 text-sm bg-white text-neutral-900 border border-neutral-400 rounded-md focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB]"
-                    />
+                {/* Small Icon Social Sign-Up / Sign-In Row */}
+                <div className="space-y-2.5">
+                  <div className="text-xs text-center text-neutral-600">
+                    Sign up or continue with
                   </div>
-
-                  <div className="flex justify-end pt-1">
+                  <div className="flex items-center justify-center gap-3">
                     <button
-                      type="submit"
-                      disabled={lookupBusy || authLoading}
-                      className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black disabled:opacity-50 text-white text-xs font-semibold"
+                      type="button"
+                      onClick={() => handleSocialIconClick('google')}
+                      title="Continue with Google"
+                      aria-label="Continue with Google"
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center shadow-sm transition-colors"
                     >
-                      {lookupBusy ? 'Checking...' : 'Continue'}
+                      <GoogleLogo />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSocialIconClick('facebook')}
+                      title="Continue with Facebook"
+                      aria-label="Continue with Facebook"
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center shadow-sm transition-colors"
+                    >
+                      <FacebookLogo />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSocialIconClick('telegram')}
+                      title="Continue with Telegram"
+                      aria-label="Continue with Telegram"
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center shadow-sm transition-colors"
+                    >
+                      <TelegramLogo />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSocialIconClick('apple')}
+                      title="Continue with Apple"
+                      aria-label="Continue with Apple"
+                      className="w-11 h-11 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 flex items-center justify-center shadow-sm transition-colors"
+                    >
+                      <AppleLogo />
                     </button>
                   </div>
-                </form>
+                </div>
               </>
             )}
 
-            {/* STEP 2A: Returning Email User -> Enter Password */}
-            {step === 'email_signin' && (
-              <form onSubmit={handleEmailSignIn} className="space-y-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep('entry');
-                    setLocalError(null);
-                  }}
-                  className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back
-                </button>
-
-                <div>
-                  <h2 className="text-xl font-bold text-neutral-900">Enter your password</h2>
-                  <p className="text-xs text-neutral-600 mt-1">{email}</p>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs text-neutral-600">Password</label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      className="w-full pl-3 pr-10 py-2.5 text-sm bg-white border border-neutral-400 rounded-md"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((p) => !p)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setStep('entry')}
-                    className="text-xs text-[#1D4ED8] hover:underline"
-                  >
-                    Use a different account
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={authLoading}
-                    className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black text-white text-xs font-semibold"
-                  >
-                    {authLoading ? 'Signing in...' : 'Continue'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* STEP 2B: Adobe Create an Account (Step 1 of 2: Profile, DOB, Country, Password Strength) */}
+            {/* Adobe Create an Account (Step 1 of 2) */}
             {step === 'create_profile' && (
               <form onSubmit={handleRequestEmailVerification} className="space-y-3.5">
                 <div className="flex items-center justify-between">
                   <button
                     type="button"
                     onClick={() => {
-                      setStep('entry');
+                      setStep('signin');
                       setLocalError(null);
                     }}
                     className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1"
@@ -449,7 +455,7 @@ export function AuthScreen() {
                     Already have an account?{' '}
                     <button
                       type="button"
-                      onClick={() => setStep('email_signin')}
+                      onClick={() => setStep('signin')}
                       className="text-[#1D4ED8] hover:underline font-medium"
                     >
                       Sign in
@@ -514,7 +520,6 @@ export function AuthScreen() {
                     </button>
                   </div>
 
-                  {/* Live Adobe Password Strength Checklist */}
                   <div className="pt-1 space-y-1">
                     {[
                       { ok: passwordRules.hasLength, label: 'At least 8 characters' },
@@ -535,7 +540,6 @@ export function AuthScreen() {
                   </div>
                 </div>
 
-                {/* Date of Birth (Month + Year) */}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label className="block text-xs text-neutral-600">Birth month</label>
@@ -565,7 +569,6 @@ export function AuthScreen() {
                   </div>
                 </div>
 
-                {/* Country / Region & Optional Mobile Number */}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label className="block text-xs text-neutral-600">Country/Region</label>
@@ -582,9 +585,7 @@ export function AuthScreen() {
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label className="block text-xs text-neutral-600">
-                      Phone (optional)
-                    </label>
+                    <label className="block text-xs text-neutral-600">Phone (optional)</label>
                     <input
                       type="tel"
                       value={optionalPhone}
@@ -598,16 +599,16 @@ export function AuthScreen() {
                 <div className="flex justify-end pt-1">
                   <button
                     type="submit"
-                    disabled={lookupBusy || authLoading}
+                    disabled={busy || authLoading}
                     className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black disabled:opacity-50 text-white text-xs font-semibold"
                   >
-                    {lookupBusy ? 'Sending code...' : 'Continue'}
+                    {busy ? 'Sending code...' : 'Continue'}
                   </button>
                 </div>
               </form>
             )}
 
-            {/* STEP 2C: Adobe Email Verification (Step 2 of 2) */}
+            {/* Adobe Email Verification (Step 2 of 2) */}
             {step === 'create_verify_email' && (
               <form onSubmit={handleCompleteRegistration} className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -649,14 +650,7 @@ export function AuthScreen() {
                   />
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={() => void handleRequestEmailVerification({ preventDefault: () => undefined } as FormEvent)}
-                    className="text-xs text-[#1D4ED8] hover:underline"
-                  >
-                    Resend code
-                  </button>
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={authLoading || emailCode.length !== 6}
@@ -673,7 +667,7 @@ export function AuthScreen() {
               <form onSubmit={handleOtpSubmit} className="space-y-4">
                 <button
                   type="button"
-                  onClick={() => setStep('entry')}
+                  onClick={() => setStep('signin')}
                   className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back
@@ -731,30 +725,82 @@ export function AuthScreen() {
               </form>
             )}
 
-            {oauthSetupPrompt && (
-              <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1.5">
-                <div className="font-semibold capitalize">
-                  Add {oauthSetupPrompt.provider} OAuth keys to open {oauthSetupPrompt.provider}{' '}
-                  login
+            {/* Social Account Sign-Up / Sign-In (runs automatically when OAuth app keys aren't set yet) */}
+            {step === 'social_confirm' && (
+              <form onSubmit={handleSocialSubmit} className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setStep('signin')}
+                  className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back
+                </button>
+
+                <div>
+                  <h2 className="text-xl font-bold text-neutral-900 capitalize">
+                    Continue with {socialProvider === 'google' ? 'Google' : socialProvider}
+                  </h2>
+                  <p className="text-xs text-neutral-600 mt-0.5">
+                    Enter your account details to sign up or sign in.
+                  </p>
                 </div>
-                <p className="text-[11px] text-amber-900">
-                  Set{' '}
-                  <span className="font-timecode font-semibold">
-                    {oauthSetupPrompt.provider === 'google'
-                      ? 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET'
-                      : oauthSetupPrompt.provider === 'facebook'
-                      ? 'FACEBOOK_APP_ID & FACEBOOK_APP_SECRET'
-                      : oauthSetupPrompt.provider === 'telegram'
-                      ? 'TELEGRAM_BOT_TOKEN & TELEGRAM_BOT_USERNAME'
-                      : 'APPLE_CLIENT_ID & APPLE_CLIENT_SECRET'}
-                  </span>{' '}
-                  in <span className="font-timecode">.env</span> (or Render Environment Variables)
-                  with Redirect URI:
-                </p>
-                <div className="px-2 py-1 rounded bg-white border border-amber-300 font-timecode text-[10px] break-all">
-                  {oauthSetupPrompt.callbackUrl}
+
+                <div className="space-y-1">
+                  <label className="block text-xs text-neutral-600">Full name</label>
+                  <input
+                    type="text"
+                    required
+                    value={socialName}
+                    onChange={(e) => setSocialName(e.target.value)}
+                    placeholder="Prakash Kumar"
+                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-400 rounded-md"
+                  />
                 </div>
-              </div>
+
+                {socialProvider === 'telegram' ? (
+                  <div className="space-y-1">
+                    <label className="block text-xs text-neutral-600">Telegram username</label>
+                    <input
+                      type="text"
+                      required
+                      value={telegramUsername}
+                      onChange={(e) => setTelegramUsername(e.target.value)}
+                      placeholder="@prakash"
+                      className="w-full px-3 py-2 text-sm font-timecode bg-white border border-neutral-400 rounded-md"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <label className="block text-xs text-neutral-600">
+                      {socialProvider === 'google'
+                        ? 'Google / Gmail address'
+                        : socialProvider === 'facebook'
+                        ? 'Facebook email'
+                        : 'Apple ID email'}
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={socialEmail}
+                      onChange={(e) => setSocialEmail(e.target.value)}
+                      placeholder={
+                        socialProvider === 'google' ? 'name@gmail.com' : 'name@example.com'
+                      }
+                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-400 rounded-md"
+                    />
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black text-white text-xs font-semibold"
+                  >
+                    {authLoading ? 'Please wait...' : 'Continue'}
+                  </button>
+                </div>
+              </form>
             )}
 
             {combinedError && (
@@ -764,9 +810,9 @@ export function AuthScreen() {
             )}
           </div>
 
-          {/* Bottom Grey Footer Bar (matches Adobe Card Footer) */}
+          {/* Bottom Grey Footer Bar */}
           <div className="bg-neutral-100 border-t border-neutral-200 px-8 py-3.5 text-center text-xs text-neutral-600">
-            {step === 'entry' ? (
+            {step === 'signin' ? (
               <span>
                 New to FrameLine?{' '}
                 <button
@@ -781,7 +827,7 @@ export function AuthScreen() {
                 </button>
               </span>
             ) : (
-              <span>Google, Facebook, Telegram, Apple, Mobile OTP &amp; Email</span>
+              <span>Sign in with ID &amp; Password, Google, Facebook, Telegram or Apple</span>
             )}
           </div>
         </div>

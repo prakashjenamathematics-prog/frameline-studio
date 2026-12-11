@@ -137,7 +137,7 @@ const requestEmailCodeSchema = z.object({
 });
 
 const loginSchema = z.object({
-  email: z.string().trim().email('Provide a valid email address'),
+  email: z.string().trim().min(3, 'Enter your email address or mobile number'),
   password: z.string().min(1, 'Password is required'),
 });
 
@@ -722,20 +722,25 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = loginSchema.parse(req.body);
     const store = getStore();
+    const rawId = body.email.trim();
 
-    const record = await store.findUserByEmail(body.email);
+    const record = rawId.includes('@')
+      ? await store.findUserByEmail(rawId)
+      : await store.findUserByPhone(normalizePhone(rawId));
+
     if (!record || !record.passwordHash) {
-      throw new AppError('Invalid email or password.', 401, 'INVALID_CREDENTIALS');
+      throw new AppError('Invalid ID or password.', 401, 'INVALID_CREDENTIALS');
     }
 
     const valid = await bcrypt.compare(body.password, record.passwordHash);
     if (!valid) {
-      throw new AppError('Invalid email or password.', 401, 'INVALID_CREDENTIALS');
+      throw new AppError('Invalid ID or password.', 401, 'INVALID_CREDENTIALS');
     }
 
     const token = signAuthToken({
       userId: record.user.id,
       email: record.user.email,
+      phoneNumber: record.user.phoneNumber,
       role: record.user.role,
     });
 
