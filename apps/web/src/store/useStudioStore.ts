@@ -83,13 +83,6 @@ interface StudioStore {
     otp: string;
     name?: string;
   }) => Promise<void>;
-  oauthLogin: (input: {
-    provider: Exclude<AuthProvider, 'email' | 'phone'>;
-    email?: string;
-    phoneNumber?: string;
-    telegramUsername?: string;
-    name: string;
-  }) => Promise<void>;
   logout: () => void;
 
   // Library Data
@@ -383,25 +376,6 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       set({
         authLoading: false,
         authError: err instanceof Error ? err.message : 'OTP verification failed',
-      });
-    }
-  },
-
-  oauthLogin: async (input) => {
-    set({ authLoading: true, authError: null });
-    try {
-      const session = await apiClient.oauthLogin(input);
-      setStoredToken(session.token);
-      set({
-        user: session.user,
-        authLoading: false,
-        guideOpen: !session.user.preferences?.hasCompletedGuide,
-      });
-      await get().loadLibrary();
-    } catch (err) {
-      set({
-        authLoading: false,
-        authError: err instanceof Error ? err.message : 'Sign-in failed',
       });
     }
   },

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
@@ -199,34 +200,127 @@ test('FrameLine Studio REST API full end-to-end workflow (Auth -> Characters -> 
     });
     assert.equal(phoneSession.user.authProvider, 'phone');
 
-    const gmailSession = await client.oauthLogin({
-      provider: 'google',
-      name: 'Gmail User',
-      email: 'creator.gmail@gmail.com',
-    });
-    assert.equal(gmailSession.user.authProvider, 'google');
+    // Verify real OAuth redirect behavior:
+    // (a) When OAuth credentials are unset, /start redirects with ?oauthSetup=google&oauthCallback=...
+    const prevOAuthCheck = { ...env.oauth };
+    const origFetch = globalThis.fetch;
+    try {
+      env.oauth.googleClientId = undefined;
+      env.oauth.googleClientSecret = undefined;
+      const unsetRes = await fetch(
+        `${origin}/api/auth/oauth/google/start?returnTo=${encodeURIComponent('http://localhost:5173/')}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(unsetRes.status, 302);
+      const unsetLocation = new URL(unsetRes.headers.get('location') ?? '');
+      assert.equal(unsetLocation.searchParams.get('oauthSetup'), 'google');
+      assert.ok(unsetLocation.searchParams.get('oauthCallback')?.includes('/api/auth/oauth/google/callback'));
+      assert.equal(unsetLocation.searchParams.get('authToken'), null);
 
-    const fbSession = await client.oauthLogin({
-      provider: 'facebook',
-      name: 'Facebook Creator',
-      email: 'creator.fb@facebook.com',
-    });
-    assert.equal(fbSession.user.authProvider, 'facebook');
+      // (b) With real provider credentials configured, /start -> provider -> /callback mints verified JWT
+      env.oauth.googleClientId = 'test-google-client-id';
+      env.oauth.googleClientSecret = 'test-google-client-secret';
+      env.oauth.telegramBotToken = '123456789:test_telegram_bot_token_secret';
+      env.oauth.telegramBotUsername = 'FrameLineTestBot';
 
-    const tgSession = await client.oauthLogin({
-      provider: 'telegram',
-      name: 'Telegram Creator',
-      telegramUsername: 'frameline_tg',
-    });
-    assert.equal(tgSession.user.authProvider, 'telegram');
-    assert.equal(tgSession.user.telegramUsername, '@frameline_tg');
+      globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (urlStr === 'https://oauth2.googleapis.com/token') {
+          return new Response(JSON.stringify({ access_token: 'mock-google-access-token' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (urlStr === 'https://www.googleapis.com/oauth2/v3/userinfo') {
+          return new Response(
+            JSON.stringify({
+              sub: 'google-sub-101',
+              name: 'Gmail User',
+              email: 'creator.gmail@gmail.com',
+              picture: 'https://example.com/avatar.png',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return origFetch(input, init);
+      }) as typeof fetch;
 
-    const appleSession = await client.oauthLogin({
-      provider: 'apple',
-      name: 'Apple Creator',
-      email: 'creator@icloud.com',
-    });
-    assert.equal(appleSession.user.authProvider, 'apple');
+      // Google OAuth /start -> /callback -> /api/auth/me
+      const googleStart = await origFetch(
+        `${origin}/api/auth/oauth/google/start?returnTo=${encodeURIComponent('http://localhost:5173/')}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(googleStart.status, 302);
+      const googleAuthUrl = new URL(googleStart.headers.get('location') ?? '');
+      assert.equal(googleAuthUrl.origin, 'https://accounts.google.com');
+      const googleState = googleAuthUrl.searchParams.get('state') ?? '';
+      assert.ok(googleState.length > 10);
+
+      const googleCallback = await origFetch(
+        `${origin}/api/auth/oauth/google/callback?code=g_auth_code&state=${encodeURIComponent(googleState)}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(googleCallback.status, 302);
+      const googleReturn = new URL(googleCallback.headers.get('location') ?? '');
+      const googleJwt = googleReturn.searchParams.get('authToken');
+      assert.ok(googleJwt && googleJwt.length > 20);
+
+      const savedToken = authToken;
+      authToken = googleJwt;
+      const googleMe = await client.getMe();
+      assert.equal(googleMe.authProvider, 'google');
+      assert.equal(googleMe.email, 'creator.gmail@gmail.com');
+      authToken = savedToken;
+
+      // Telegram OAuth /start -> HMAC-SHA256 verified /callback
+      const tgStart = await origFetch(
+        `${origin}/api/auth/oauth/telegram/start?returnTo=${encodeURIComponent('http://localhost:5173/')}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(tgStart.status, 302);
+      const tgAuthUrl = new URL(tgStart.headers.get('location') ?? '');
+      assert.equal(tgAuthUrl.origin, 'https://oauth.telegram.org');
+      const tgReturnToUrl = new URL(tgAuthUrl.searchParams.get('return_to') ?? '');
+      const tgState = tgReturnToUrl.searchParams.get('state') ?? '';
+      assert.ok(tgState.length > 10);
+
+      const tgPayload: Record<string, string> = {
+        auth_date: String(Math.floor(Date.now() / 1000)),
+        first_name: 'Telegram',
+        id: '987654321',
+        last_name: 'Creator',
+        username: 'frameline_tg',
+      };
+      const tgCheckString = Object.keys(tgPayload)
+        .sort()
+        .map((k) => `${k}=${tgPayload[k]}`)
+        .join('\n');
+      const tgSecretKey = crypto.createHash('sha256').update(env.oauth.telegramBotToken).digest();
+      const tgHash = crypto.createHmac('sha256', tgSecretKey).update(tgCheckString).digest('hex');
+
+      const tgCallbackParams = new URLSearchParams({
+        ...tgPayload,
+        hash: tgHash,
+        state: tgState,
+      });
+      const tgCallback = await origFetch(
+        `${origin}/api/auth/oauth/telegram/callback?${tgCallbackParams.toString()}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(tgCallback.status, 302);
+      const tgReturn = new URL(tgCallback.headers.get('location') ?? '');
+      const tgJwt = tgReturn.searchParams.get('authToken');
+      assert.ok(tgJwt && tgJwt.length > 20);
+
+      authToken = tgJwt;
+      const tgMe = await client.getMe();
+      assert.equal(tgMe.authProvider, 'telegram');
+      assert.equal(tgMe.telegramUsername, '@frameline_tg');
+      authToken = savedToken;
+    } finally {
+      globalThis.fetch = origFetch;
+      Object.assign(env.oauth, prevOAuthCheck);
+    }
 
     // Adobe-style Create Account: Step 1 request email code -> Step 2 verify & create profile
     const emailReq = await client.requestEmailVerification({
@@ -261,6 +355,7 @@ test('FrameLine Studio REST API full end-to-end workflow (Auth -> Characters -> 
       env.oauth.facebookAppSecret = 'test-fb-secret';
       env.oauth.telegramBotToken = '123456:TEST_BOT_TOKEN';
       env.oauth.appleClientId = 'com.frameline.studio.web';
+      env.oauth.appleClientSecret = 'test-apple-client-secret';
 
       const googleStart = await fetch(
         `${origin}/api/auth/oauth/google/start?returnTo=${encodeURIComponent(origin + '/')}`,

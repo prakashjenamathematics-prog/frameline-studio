@@ -67,13 +67,6 @@ interface MobileStudioState {
     otp: string;
     name?: string;
   }) => Promise<void>;
-  oauthLogin: (input: {
-    provider: Exclude<AuthProvider, 'email' | 'phone'>;
-    email?: string;
-    phoneNumber?: string;
-    telegramUsername?: string;
-    name: string;
-  }) => Promise<void>;
   logout: () => Promise<void>;
 
   // Library
@@ -299,25 +292,6 @@ export const useMobileStore = create<MobileStudioState>((set, get) => ({
       set({
         authLoading: false,
         authError: err instanceof Error ? err.message : 'OTP verification failed',
-      });
-    }
-  },
-
-  oauthLogin: async (input) => {
-    set({ authLoading: true, authError: null });
-    try {
-      const session = await mobileApiClient.oauthLogin(input);
-      await setMobileToken(session.token);
-      set({
-        user: session.user,
-        authLoading: false,
-        guideOpen: !session.user.preferences?.hasCompletedGuide,
-      });
-      await get().loadLibrary();
-    } catch (err) {
-      set({
-        authLoading: false,
-        authError: err instanceof Error ? err.message : 'Sign-in failed',
       });
     }
   },

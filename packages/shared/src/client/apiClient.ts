@@ -199,21 +199,6 @@ export class FrameLineApiClient {
     });
   }
 
-  oauthLogin(body: {
-    provider: Exclude<AuthProvider, 'email' | 'phone'>;
-    email?: string;
-    phoneNumber?: string;
-    telegramUsername?: string;
-    name: string;
-    providerAccountId?: string;
-    avatarUrl?: string;
-  }): Promise<AuthSession> {
-    return this.request<AuthSession>('/auth/oauth', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
-  }
-
   getMe(): Promise<User> {
     return this.request<User>('/auth/me');
   }

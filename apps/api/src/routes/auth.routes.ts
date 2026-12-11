@@ -156,16 +156,6 @@ const verifyOtpSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
 });
 
-const oauthSchema = z.object({
-  provider: z.enum(['google', 'facebook', 'telegram', 'apple']),
-  email: z.string().trim().email().optional(),
-  phoneNumber: z.string().trim().optional(),
-  telegramUsername: z.string().trim().optional(),
-  name: z.string().trim().min(1, 'Account display name is required').max(80),
-  providerAccountId: z.string().trim().optional(),
-  avatarUrl: z.string().trim().url().optional(),
-});
-
 const preferencesSchema = z.object({
   theme: z.enum(['dark', 'light']).optional(),
   defaultFps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(60)]).optional(),
@@ -294,7 +284,7 @@ function getProviderReadiness(origin: string) {
       requiredEnv: ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_BOT_USERNAME'],
     },
     apple: {
-      configured: Boolean(env.oauth.appleClientId),
+      configured: Boolean(env.oauth.appleClientId && env.oauth.appleClientSecret),
       callbackUrl: `${origin}/api/auth/oauth/apple/callback`,
       requiredEnv: ['APPLE_CLIENT_ID', 'APPLE_CLIENT_SECRET'],
     },
@@ -387,7 +377,7 @@ router.get(
     }
 
     if (provider === 'apple') {
-      if (!env.oauth.appleClientId) {
+      if (!env.oauth.appleClientId || !env.oauth.appleClientSecret) {
         res.redirect(
           appendQueryParams(returnTo, {
             oauthSetup: 'apple',
@@ -559,13 +549,33 @@ const handleOAuthCallback = asyncHandler(async (req, res) => {
     }
 
     if (provider === 'apple') {
-      const idToken =
-        (typeof req.body?.id_token === 'string' && req.body.id_token) ||
-        (typeof req.query.id_token === 'string' && req.query.id_token) ||
+      const code =
+        (typeof req.body?.code === 'string' && req.body.code) ||
+        (typeof req.query.code === 'string' && req.query.code) ||
         '';
-      const decoded = idToken ? (jwt.decode(idToken) as { sub?: string; email?: string } | null) : null;
+      if (!code || !env.oauth.appleClientId || !env.oauth.appleClientSecret) {
+        throw new Error('Missing Apple authorization code or credentials.');
+      }
+
+      const tokenRes = await fetch('https://appleid.apple.com/auth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: env.oauth.appleClientId,
+          client_secret: env.oauth.appleClientSecret,
+          code,
+          grant_type: 'authorization_code',
+          redirect_uri: callbackUrl,
+        }),
+      });
+      const tokenJson = (await tokenRes.json()) as { id_token?: string; error?: string };
+      if (!tokenRes.ok || !tokenJson.id_token) {
+        throw new Error(tokenJson.error || 'Apple token exchange failed.');
+      }
+
+      const decoded = jwt.decode(tokenJson.id_token) as { sub?: string; email?: string } | null;
       if (!decoded?.sub) {
-        throw new Error('Apple identity token missing.');
+        throw new Error('Apple identity claims missing.');
       }
 
       const jwtToken = await upsertOAuthUserAndMintToken({
@@ -833,65 +843,6 @@ router.post(
 
     const token = signAuthToken({
       userId: existing.user.id,
-      phoneNumber: existing.user.phoneNumber,
-      role: existing.user.role,
-    });
-
-    res.json({
-      success: true,
-      data: { token, user: existing.user },
-    });
-  })
-);
-
-/**
- * Social / Messenger Sign-In: Gmail (Google), Facebook, and Telegram.
- */
-router.post(
-  '/oauth',
-  asyncHandler(async (req, res) => {
-    const body = oauthSchema.parse(req.body);
-    const store = getStore();
-
-    const accountKey =
-      body.providerAccountId ||
-      body.email?.toLowerCase() ||
-      body.telegramUsername?.replace(/^@/, '').toLowerCase() ||
-      body.phoneNumber;
-
-    if (!accountKey) {
-      throw new AppError(
-        `Provide an email, username, or account identifier for ${body.provider} sign-in.`,
-        400,
-        'OAUTH_IDENTIFIER_REQUIRED'
-      );
-    }
-
-    let existing =
-      (await store.findUserByProvider(body.provider, accountKey)) ??
-      (body.email ? await store.findUserByEmail(body.email) : null);
-
-    if (!existing) {
-      const cleanTg = body.telegramUsername
-        ? `@${body.telegramUsername.replace(/^@+/, '')}`
-        : undefined;
-
-      const user = await store.createUser({
-        name: body.name,
-        email: body.email,
-        phoneNumber: body.phoneNumber ? normalizePhone(body.phoneNumber) : undefined,
-        telegramUsername: cleanTg,
-        authProvider: body.provider,
-        providerAccountId: accountKey,
-        avatarUrl: body.avatarUrl,
-      });
-      await provisionStarterWorkspace(user.id);
-      existing = { user };
-    }
-
-    const token = signAuthToken({
-      userId: existing.user.id,
-      email: existing.user.email,
       phoneNumber: existing.user.phoneNumber,
       role: existing.user.role,
     });

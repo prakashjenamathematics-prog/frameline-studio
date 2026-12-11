@@ -1,16 +1,10 @@
 import type { AuthProvider } from '@frameline/shared';
-import { ArrowLeft, Check, Circle, Eye, EyeOff } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { ArrowLeft, Check, Circle, Copy, Eye, EyeOff } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { API_BASE_URL, apiClient } from '../../lib/api';
 import { useStudioStore } from '../../store/useStudioStore';
 
-type CardStep =
-  | 'signin'
-  | 'create_profile'
-  | 'create_verify_email'
-  | 'phone_request'
-  | 'phone_otp'
-  | 'social_confirm';
+type CardStep = 'signin' | 'create_profile' | 'create_verify_email' | 'phone_request' | 'phone_otp';
 
 const MONTHS = [
   'January',
@@ -102,17 +96,14 @@ export function AuthScreen() {
     register,
     requestPhoneOtp,
     verifyPhoneOtp,
-    oauthLogin,
     authLoading,
     authError,
+    oauthSetupPrompt,
     clearOauthSetupPrompt,
   } = useStudioStore();
 
   const [step, setStep] = useState<CardStep>('signin');
-  const [providerReadiness, setProviderReadiness] = useState<Record<
-    string,
-    { configured: boolean }
-  > | null>(null);
+  const [copiedCallback, setCopiedCallback] = useState(false);
 
   // Main ID + Password Sign In
   const [loginId, setLoginId] = useState('');
@@ -140,21 +131,6 @@ export function AuthScreen() {
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [phoneDisplayName, setPhoneDisplayName] = useState('');
-
-  // Quick Social Sign-Up / Sign-In fallback when live OAuth credentials are not configured in .env
-  const [socialProvider, setSocialProvider] = useState<
-    Exclude<AuthProvider, 'email' | 'phone'>
-  >('google');
-  const [socialName, setSocialName] = useState('');
-  const [socialEmail, setSocialEmail] = useState('');
-  const [telegramUsername, setTelegramUsername] = useState('');
-
-  useEffect(() => {
-    void apiClient
-      .getAuthProviders()
-      .then((data) => setProviderReadiness(data))
-      .catch(() => undefined);
-  }, []);
 
   const passwordRules = useMemo(() => {
     const hasLength = password.length >= 8;
@@ -195,18 +171,9 @@ export function AuthScreen() {
   const handleSocialIconClick = (provider: Exclude<AuthProvider, 'email' | 'phone'>) => {
     setLocalError(null);
     clearOauthSetupPrompt();
-
-    // If real OAuth credentials are configured on backend, open the official Google / Facebook / Telegram / Apple page!
-    if (providerReadiness?.[provider]?.configured) {
-      const apiBase = API_BASE_URL.replace(/\/+$/, '');
-      const returnTo = encodeURIComponent(`${window.location.origin}/`);
-      window.location.assign(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
-      return;
-    }
-
-    // Otherwise open clean inline sign-up / sign-in confirmation card for that provider
-    setSocialProvider(provider);
-    setStep('social_confirm');
+    const apiBase = API_BASE_URL.replace(/\/+$/, '');
+    const returnTo = encodeURIComponent(`${window.location.origin}/`);
+    window.location.assign(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
   };
 
   const handleRequestEmailVerification = async (e: FormEvent) => {
@@ -253,17 +220,6 @@ export function AuthScreen() {
       challengeId: phoneChallengeId,
       otp: otpCode,
       name: phoneDisplayName.trim() || undefined,
-    });
-  };
-
-  const handleSocialSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    await oauthLogin({
-      provider: socialProvider,
-      name: socialName.trim(),
-      email: socialProvider !== 'telegram' ? socialEmail.trim() || undefined : undefined,
-      telegramUsername:
-        socialProvider === 'telegram' ? telegramUsername.trim() || undefined : undefined,
     });
   };
 
@@ -770,82 +726,42 @@ export function AuthScreen() {
               </form>
             )}
 
-            {/* Social Account Sign-Up / Sign-In (runs automatically when OAuth app keys aren't set yet) */}
-            {step === 'social_confirm' && (
-              <form onSubmit={handleSocialSubmit} className="space-y-4">
-                <button
-                  type="button"
-                  onClick={() => setStep('signin')}
-                  className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back
-                </button>
-
-                <div>
-                  <h2 className="text-xl font-bold text-neutral-900 capitalize">
-                    Continue with {socialProvider === 'google' ? 'Google' : socialProvider}
-                  </h2>
-                  <p className="text-xs text-neutral-600 mt-0.5">
-                    Enter your account details to sign up or sign in.
-                  </p>
+            {oauthSetupPrompt && (
+              <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2">
+                <div className="font-semibold capitalize">
+                  {oauthSetupPrompt.provider} OAuth Setup Required
                 </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs text-neutral-600">Full name</label>
-                  <input
-                    type="text"
-                    required
-                    value={socialName}
-                    onChange={(e) => setSocialName(e.target.value)}
-                    placeholder="Prakash Kumar"
-                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-400 rounded-md"
-                  />
-                </div>
-
-                {socialProvider === 'telegram' ? (
-                  <div className="space-y-1">
-                    <label className="block text-xs text-neutral-600">Telegram username</label>
-                    <input
-                      type="text"
-                      required
-                      value={telegramUsername}
-                      onChange={(e) => setTelegramUsername(e.target.value)}
-                      placeholder="@prakash"
-                      className="w-full px-3 py-2 text-sm font-timecode bg-white border border-neutral-400 rounded-md"
-                    />
+                <p className="text-[11px] text-amber-900 leading-relaxed">
+                  To authenticate directly on {oauthSetupPrompt.provider}, add{' '}
+                  <span className="font-timecode font-semibold">
+                    {oauthSetupPrompt.provider === 'google'
+                      ? 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET'
+                      : oauthSetupPrompt.provider === 'facebook'
+                      ? 'FACEBOOK_APP_ID & FACEBOOK_APP_SECRET'
+                      : oauthSetupPrompt.provider === 'telegram'
+                      ? 'TELEGRAM_BOT_TOKEN & TELEGRAM_BOT_USERNAME'
+                      : 'APPLE_CLIENT_ID & APPLE_CLIENT_SECRET'}
+                  </span>{' '}
+                  to <span className="font-timecode">.env</span> with this Redirect URI:
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <div className="flex-1 px-2 py-1 rounded bg-white border border-amber-300 font-timecode text-[10px] break-all">
+                    {oauthSetupPrompt.callbackUrl}
                   </div>
-                ) : (
-                  <div className="space-y-1">
-                    <label className="block text-xs text-neutral-600">
-                      {socialProvider === 'google'
-                        ? 'Google / Gmail address'
-                        : socialProvider === 'facebook'
-                        ? 'Facebook email'
-                        : 'Apple ID email'}
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={socialEmail}
-                      onChange={(e) => setSocialEmail(e.target.value)}
-                      placeholder={
-                        socialProvider === 'google' ? 'name@gmail.com' : 'name@example.com'
-                      }
-                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-400 rounded-md"
-                    />
-                  </div>
-                )}
-
-                <div className="flex justify-end">
                   <button
-                    type="submit"
-                    disabled={authLoading}
-                    className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black text-white text-xs font-semibold"
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(oauthSetupPrompt.callbackUrl);
+                      setCopiedCallback(true);
+                      setTimeout(() => setCopiedCallback(false), 1500);
+                    }}
+                    className="px-2 py-1 rounded bg-white border border-amber-300 text-[10px] font-medium flex items-center gap-1 shrink-0"
                   >
-                    {authLoading ? 'Please wait...' : 'Continue'}
+                    <Copy className="w-3 h-3" />
+                    {copiedCallback ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-              </form>
+              </div>
             )}
 
             {combinedError && (
