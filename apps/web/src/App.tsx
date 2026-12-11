@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useEffect } from 'react';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { CharacterLibraryView } from './components/characters/CharacterLibraryView';
 import { DashboardView } from './components/dashboard/DashboardView';
@@ -8,6 +8,48 @@ import { StudioHeader } from './components/layout/StudioHeader';
 import { UnitGuideModal } from './components/guide/UnitGuideModal';
 import { ScriptStudioView } from './components/script/ScriptStudioView';
 import { useStudioStore } from './store/useStudioStore';
+
+class StudioErrorBoundary extends Component<
+  { children: ReactNode },
+  { errorMessage: string | null }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { errorMessage: null };
+  }
+
+  static getDerivedStateFromError(err: Error) {
+    return { errorMessage: err.message || 'Unexpected rendering error' };
+  }
+
+  override componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Error captured in state for clean user recovery
+  }
+
+  override render() {
+    if (this.state.errorMessage) {
+      return (
+        <div className="min-h-screen bg-studio-bg text-studio-text flex items-center justify-center p-6">
+          <div className="max-w-md bg-studio-surface border border-studio-border rounded-xl p-6 space-y-3 text-center">
+            <h2 className="text-base font-semibold">FrameLine Studio Recovery</h2>
+            <p className="text-xs text-studio-secondary">{this.state.errorMessage}</p>
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.removeItem('frameline_auth_token');
+                window.location.reload();
+              }}
+              className="px-4 py-2 text-xs font-medium bg-studio-blue text-white rounded-lg"
+            >
+              Reload Studio
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export function App() {
   const {
@@ -54,11 +96,16 @@ export function App() {
   }
 
   if (!user) {
-    return <AuthScreen />;
+    return (
+      <StudioErrorBoundary>
+        <AuthScreen />
+      </StudioErrorBoundary>
+    );
   }
 
   return (
-    <div className="h-screen flex flex-col bg-studio-bg text-studio-text overflow-hidden">
+    <StudioErrorBoundary>
+      <div className="h-screen flex flex-col bg-studio-bg text-studio-text overflow-hidden">
       <StudioHeader />
 
       {syncConflictVersion !== null && (
@@ -113,7 +160,8 @@ export function App() {
           ))}
         </div>
       )}
-    </div>
+      </div>
+    </StudioErrorBoundary>
   );
 }
 

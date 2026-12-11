@@ -8,6 +8,7 @@ type CardStep =
   | 'signin'
   | 'create_profile'
   | 'create_verify_email'
+  | 'phone_request'
   | 'phone_otp'
   | 'social_confirm';
 
@@ -174,10 +175,11 @@ export function AuthScreen() {
     await login(loginId.trim(), loginPassword);
   };
 
-  const handleSendPhoneOtp = async () => {
-    const raw = loginId.trim();
-    if (!raw) {
-      setLocalError('Enter your mobile number in the ID box first.');
+  const handleSendPhoneOtp = async (explicitPhone?: string) => {
+    const raw = (explicitPhone ?? loginId).trim();
+    if (!raw || raw.includes('@')) {
+      setLocalError(null);
+      setStep('phone_request');
       return;
     }
     setLocalError(null);
@@ -657,6 +659,51 @@ export function AuthScreen() {
                     className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black disabled:opacity-50 text-white text-xs font-semibold"
                   >
                     {authLoading ? 'Creating...' : 'Create account'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Mobile OTP Step 1: Enter Mobile Number */}
+            {step === 'phone_request' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendPhoneOtp(normalizedPhone);
+                }}
+                className="space-y-4"
+              >
+                <button
+                  type="button"
+                  onClick={() => setStep('signin')}
+                  className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back
+                </button>
+                <div>
+                  <h2 className="text-xl font-bold text-neutral-900">Sign in with mobile OTP</h2>
+                  <p className="text-xs text-neutral-600 mt-0.5">
+                    Enter your mobile number to receive a 6-digit code.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs text-neutral-600">Mobile number</label>
+                  <input
+                    type="tel"
+                    required
+                    value={normalizedPhone}
+                    onChange={(e) => setNormalizedPhone(e.target.value)}
+                    placeholder="+91 9876543210"
+                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-400 rounded-md"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black text-white text-xs font-semibold"
+                  >
+                    {authLoading ? 'Sending...' : 'Send 6-Digit Code'}
                   </button>
                 </div>
               </form>
