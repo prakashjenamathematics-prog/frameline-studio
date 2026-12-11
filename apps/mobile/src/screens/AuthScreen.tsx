@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -11,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { mobileApiClient } from '../lib/api';
+import { MOBILE_API_BASE_URL, mobileApiClient } from '../lib/api';
 import { useMobileStore } from '../store/useMobileStore';
 
 type MobileAuthStep =
@@ -19,8 +20,7 @@ type MobileAuthStep =
   | 'email_signin'
   | 'create_profile'
   | 'create_verify_email'
-  | 'phone_otp'
-  | 'social_confirm';
+  | 'phone_otp';
 
 export function AuthScreen() {
   const {
@@ -28,9 +28,10 @@ export function AuthScreen() {
     register,
     requestPhoneOtp,
     verifyPhoneOtp,
-    oauthLogin,
     authLoading,
     authError,
+    oauthSetupPrompt,
+    clearOauthSetupPrompt,
   } = useMobileStore();
 
   const [step, setStep] = useState<MobileAuthStep>('entry');
@@ -56,12 +57,13 @@ export function AuthScreen() {
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
 
-  const [socialProvider, setSocialProvider] = useState<
-    Exclude<AuthProvider, 'email' | 'phone'>
-  >('google');
-  const [socialName, setSocialName] = useState('');
-  const [socialEmail, setSocialEmail] = useState('');
-  const [tgUsername, setTgUsername] = useState('');
+  const openProviderLogin = (provider: Exclude<AuthProvider, 'email' | 'phone'>) => {
+    setLocalError(null);
+    clearOauthSetupPrompt();
+    const apiBase = MOBILE_API_BASE_URL.replace(/\/+$/, '');
+    const returnTo = encodeURIComponent('frameline://auth');
+    void Linking.openURL(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
+  };
 
   const passwordRules = useMemo(() => {
     const hasLength = password.length >= 8;
@@ -147,17 +149,6 @@ export function AuthScreen() {
     });
   };
 
-  const handleSocialSubmit = async () => {
-    if (!socialName.trim()) return;
-    await oauthLogin({
-      provider: socialProvider,
-      name: socialName.trim(),
-      email: socialProvider !== 'telegram' ? socialEmail.trim() || undefined : undefined,
-      telegramUsername:
-        socialProvider === 'telegram' ? tgUsername.trim() || undefined : undefined,
-    });
-  };
-
   const combinedError = localError || authError;
 
   return (
@@ -189,10 +180,7 @@ export function AuthScreen() {
 
                 <View className="gap-2.5">
                   <Pressable
-                    onPress={() => {
-                      setSocialProvider('google');
-                      setStep('social_confirm');
-                    }}
+                    onPress={() => openProviderLogin('google')}
                     className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
                   >
                     <Text className="text-sm font-medium text-neutral-800">
@@ -201,10 +189,7 @@ export function AuthScreen() {
                   </Pressable>
 
                   <Pressable
-                    onPress={() => {
-                      setSocialProvider('facebook');
-                      setStep('social_confirm');
-                    }}
+                    onPress={() => openProviderLogin('facebook')}
                     className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
                   >
                     <Text className="text-sm font-medium text-neutral-800">
@@ -213,10 +198,7 @@ export function AuthScreen() {
                   </Pressable>
 
                   <Pressable
-                    onPress={() => {
-                      setSocialProvider('telegram');
-                      setStep('social_confirm');
-                    }}
+                    onPress={() => openProviderLogin('telegram')}
                     className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
                   >
                     <Text className="text-sm font-medium text-neutral-800">
@@ -226,10 +208,7 @@ export function AuthScreen() {
 
                   {showMore && (
                     <Pressable
-                      onPress={() => {
-                        setSocialProvider('apple');
-                        setStep('social_confirm');
-                      }}
+                      onPress={() => openProviderLogin('apple')}
                       className="py-3 px-4 rounded-full border border-neutral-300 bg-white items-center"
                     >
                       <Text className="text-sm font-medium text-neutral-800">
@@ -520,56 +499,14 @@ export function AuthScreen() {
               </View>
             )}
 
-            {step === 'social_confirm' && (
-              <View className="gap-3">
-                <Pressable onPress={() => setStep('entry')} className="flex-row items-center gap-1">
-                  <ArrowLeft size={14} color="#4B5563" />
-                  <Text className="text-xs text-neutral-600">Back</Text>
-                </Pressable>
-                <Text className="text-base font-bold text-neutral-900 capitalize">
-                  Continue with {socialProvider === 'google' ? 'Google (Gmail)' : socialProvider}
+            {oauthSetupPrompt && (
+              <View className="p-3 rounded-md bg-amber-50 border border-amber-200 gap-1">
+                <Text className="text-xs font-semibold text-amber-950 capitalize">
+                  Configure {oauthSetupPrompt.provider} OAuth keys in API .env
                 </Text>
-
-                <TextInput
-                  value={socialName}
-                  onChangeText={setSocialName}
-                  placeholder="Display name"
-                  placeholderTextColor="#9CA3AF"
-                  className="px-3 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
-                />
-
-                {socialProvider === 'telegram' ? (
-                  <TextInput
-                    value={tgUsername}
-                    onChangeText={setTgUsername}
-                    autoCapitalize="none"
-                    placeholder="@telegram_username"
-                    placeholderTextColor="#9CA3AF"
-                    className="px-3 py-2.5 text-sm font-mono text-neutral-900 bg-white border border-neutral-400 rounded-md"
-                  />
-                ) : (
-                  <TextInput
-                    value={socialEmail}
-                    onChangeText={setSocialEmail}
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    placeholder={
-                      socialProvider === 'google' ? 'name@gmail.com' : 'name@example.com'
-                    }
-                    placeholderTextColor="#9CA3AF"
-                    className="px-3 py-2.5 text-sm text-neutral-900 bg-white border border-neutral-400 rounded-md"
-                  />
-                )}
-
-                <View className="items-end">
-                  <Pressable
-                    disabled={authLoading}
-                    onPress={() => void handleSocialSubmit()}
-                    className="px-6 py-2.5 rounded-full bg-neutral-900"
-                  >
-                    <Text className="text-xs font-semibold text-white">Continue</Text>
-                  </Pressable>
-                </View>
+                <Text className="text-[11px] font-mono text-amber-900">
+                  Callback: {oauthSetupPrompt.callbackUrl}
+                </Text>
               </View>
             )}
 

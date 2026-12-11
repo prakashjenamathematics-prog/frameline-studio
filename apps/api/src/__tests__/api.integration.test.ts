@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { FrameLineApiClient, FrameLineApiError, type JobRecord } from '@frameline/shared';
 import { createApp } from '../app';
+import { env } from '../config/env';
 import { configureDataStore, memoryStore } from '../repositories/store';
 
 async function pollJobUntilDone(client: FrameLineApiClient, jobId: string): Promise<JobRecord> {
@@ -246,6 +247,57 @@ test('FrameLine Studio REST API full end-to-end workflow (Auth -> Characters -> 
     assert.equal(verifiedAccount.user.emailVerified, true);
     assert.equal(verifiedAccount.user.firstName, 'Prakash');
     assert.equal(verifiedAccount.user.country, 'India');
+
+    // Verify real OAuth provider redirect URLs (Google, Facebook, Telegram, Apple)
+    const providers = await client.getAuthProviders();
+    assert.ok(providers.google.callbackUrl.endsWith('/api/auth/oauth/google/callback'));
+    assert.ok(providers.facebook.callbackUrl.endsWith('/api/auth/oauth/facebook/callback'));
+
+    const prevOAuth = { ...env.oauth };
+    try {
+      env.oauth.googleClientId = 'test-google-client-id';
+      env.oauth.googleClientSecret = 'test-google-secret';
+      env.oauth.facebookAppId = 'test-fb-app-id';
+      env.oauth.facebookAppSecret = 'test-fb-secret';
+      env.oauth.telegramBotToken = '123456:TEST_BOT_TOKEN';
+      env.oauth.appleClientId = 'com.frameline.studio.web';
+
+      const googleStart = await fetch(
+        `${origin}/api/auth/oauth/google/start?returnTo=${encodeURIComponent(origin + '/')}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(googleStart.status, 302);
+      assert.ok(
+        googleStart.headers.get('location')?.startsWith('https://accounts.google.com/o/oauth2/v2/auth')
+      );
+
+      const fbStart = await fetch(
+        `${origin}/api/auth/oauth/facebook/start?returnTo=${encodeURIComponent(origin + '/')}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(fbStart.status, 302);
+      assert.ok(
+        fbStart.headers.get('location')?.startsWith('https://www.facebook.com/v20.0/dialog/oauth')
+      );
+
+      const tgStart = await fetch(
+        `${origin}/api/auth/oauth/telegram/start?returnTo=${encodeURIComponent(origin + '/')}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(tgStart.status, 302);
+      assert.ok(tgStart.headers.get('location')?.startsWith('https://oauth.telegram.org/auth'));
+
+      const appleStart = await fetch(
+        `${origin}/api/auth/oauth/apple/start?returnTo=${encodeURIComponent(origin + '/')}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(appleStart.status, 302);
+      assert.ok(
+        appleStart.headers.get('location')?.startsWith('https://appleid.apple.com/auth/authorize')
+      );
+    } finally {
+      Object.assign(env.oauth, prevOAuth);
+    }
 
     // Upload a real PNG image asset
     const uploaded = await client.uploadMediaFile({

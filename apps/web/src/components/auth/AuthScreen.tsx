@@ -1,7 +1,7 @@
 import type { AuthProvider } from '@frameline/shared';
 import { ArrowLeft, Check, Circle, Eye, EyeOff, Film } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import { apiClient } from '../../lib/api';
+import { API_BASE_URL, apiClient } from '../../lib/api';
 import { useStudioStore } from '../../store/useStudioStore';
 
 type CardStep =
@@ -9,8 +9,7 @@ type CardStep =
   | 'email_signin'
   | 'create_profile'
   | 'create_verify_email'
-  | 'phone_otp'
-  | 'social_confirm';
+  | 'phone_otp';
 
 const MONTHS = [
   'January',
@@ -102,9 +101,10 @@ export function AuthScreen() {
     register,
     requestPhoneOtp,
     verifyPhoneOtp,
-    oauthLogin,
     authLoading,
     authError,
+    oauthSetupPrompt,
+    clearOauthSetupPrompt,
   } = useStudioStore();
 
   const [step, setStep] = useState<CardStep>('entry');
@@ -136,14 +136,6 @@ export function AuthScreen() {
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [phoneDisplayName, setPhoneDisplayName] = useState('');
-
-  // Social sign-in step
-  const [socialProvider, setSocialProvider] = useState<
-    Exclude<AuthProvider, 'email' | 'phone'>
-  >('google');
-  const [socialName, setSocialName] = useState('');
-  const [socialEmail, setSocialEmail] = useState('');
-  const [telegramUsername, setTelegramUsername] = useState('');
 
   const passwordRules = useMemo(() => {
     const hasLength = password.length >= 8;
@@ -239,19 +231,10 @@ export function AuthScreen() {
 
   const startSocial = (provider: Exclude<AuthProvider, 'email' | 'phone'>) => {
     setLocalError(null);
-    setSocialProvider(provider);
-    setStep('social_confirm');
-  };
-
-  const handleSocialSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    await oauthLogin({
-      provider: socialProvider,
-      name: socialName.trim(),
-      email: socialProvider !== 'telegram' ? socialEmail.trim() || undefined : undefined,
-      telegramUsername:
-        socialProvider === 'telegram' ? telegramUsername.trim() || undefined : undefined,
-    });
+    clearOauthSetupPrompt();
+    const apiBase = API_BASE_URL.replace(/\/+$/, '');
+    const returnTo = encodeURIComponent(`${window.location.origin}/`);
+    window.location.assign(`${apiBase}/auth/oauth/${provider}/start?returnTo=${returnTo}`);
   };
 
   const combinedError = localError || authError;
@@ -748,82 +731,30 @@ export function AuthScreen() {
               </form>
             )}
 
-            {/* Social / Messenger Account Confirmation */}
-            {step === 'social_confirm' && (
-              <form onSubmit={handleSocialSubmit} className="space-y-4">
-                <button
-                  type="button"
-                  onClick={() => setStep('entry')}
-                  className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back
-                </button>
-
-                <div>
-                  <h2 className="text-xl font-bold text-neutral-900 capitalize">
-                    Continue with {socialProvider === 'google' ? 'Google (Gmail)' : socialProvider}
-                  </h2>
-                  <p className="text-xs text-neutral-600 mt-0.5">
-                    Confirm your account details to sync Web &amp; Mobile projects.
-                  </p>
+            {oauthSetupPrompt && (
+              <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1.5">
+                <div className="font-semibold capitalize">
+                  Add {oauthSetupPrompt.provider} OAuth keys to open {oauthSetupPrompt.provider}{' '}
+                  login
                 </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs text-neutral-600">Display name</label>
-                  <input
-                    type="text"
-                    required
-                    value={socialName}
-                    onChange={(e) => setSocialName(e.target.value)}
-                    placeholder="Prakash Kumar"
-                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-400 rounded-md"
-                  />
+                <p className="text-[11px] text-amber-900">
+                  Set{' '}
+                  <span className="font-timecode font-semibold">
+                    {oauthSetupPrompt.provider === 'google'
+                      ? 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET'
+                      : oauthSetupPrompt.provider === 'facebook'
+                      ? 'FACEBOOK_APP_ID & FACEBOOK_APP_SECRET'
+                      : oauthSetupPrompt.provider === 'telegram'
+                      ? 'TELEGRAM_BOT_TOKEN & TELEGRAM_BOT_USERNAME'
+                      : 'APPLE_CLIENT_ID & APPLE_CLIENT_SECRET'}
+                  </span>{' '}
+                  in <span className="font-timecode">.env</span> (or Render Environment Variables)
+                  with Redirect URI:
+                </p>
+                <div className="px-2 py-1 rounded bg-white border border-amber-300 font-timecode text-[10px] break-all">
+                  {oauthSetupPrompt.callbackUrl}
                 </div>
-
-                {socialProvider === 'telegram' ? (
-                  <div className="space-y-1">
-                    <label className="block text-xs text-neutral-600">Telegram username</label>
-                    <input
-                      type="text"
-                      required
-                      value={telegramUsername}
-                      onChange={(e) => setTelegramUsername(e.target.value)}
-                      placeholder="@prakash"
-                      className="w-full px-3 py-2 text-sm font-timecode bg-white border border-neutral-400 rounded-md"
-                    />
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    <label className="block text-xs text-neutral-600">
-                      {socialProvider === 'google'
-                        ? 'Gmail address'
-                        : socialProvider === 'facebook'
-                        ? 'Facebook email'
-                        : 'Apple ID email'}
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={socialEmail}
-                      onChange={(e) => setSocialEmail(e.target.value)}
-                      placeholder={
-                        socialProvider === 'google' ? 'name@gmail.com' : 'name@example.com'
-                      }
-                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-400 rounded-md"
-                    />
-                  </div>
-                )}
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={authLoading}
-                    className="px-6 py-2 rounded-full bg-neutral-900 hover:bg-black text-white text-xs font-semibold"
-                  >
-                    {authLoading ? 'Signing in...' : 'Continue'}
-                  </button>
-                </div>
-              </form>
+              </div>
             )}
 
             {combinedError && (

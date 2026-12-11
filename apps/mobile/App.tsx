@@ -4,7 +4,7 @@ import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { FileText, FolderKanban, Scissors, Users } from 'lucide-react-native';
 import { useEffect } from 'react';
-import { ActivityIndicator, Pressable, SafeAreaView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, SafeAreaView, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import './global.css';
 import { MobileGuideModal } from './src/components/MobileGuideModal';
@@ -41,6 +41,7 @@ export default function App() {
     user,
     authLoading,
     hydrateSession,
+    handleOAuthRedirectUrl,
     activeProject,
     dirtySync,
     syncConflictVersion,
@@ -54,7 +55,14 @@ export default function App() {
 
   useEffect(() => {
     void hydrateSession();
-  }, [hydrateSession]);
+    void Linking.getInitialURL().then((url) => {
+      if (url) void handleOAuthRedirectUrl(url);
+    });
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      void handleOAuthRedirectUrl(url);
+    });
+    return () => sub.remove();
+  }, [hydrateSession, handleOAuthRedirectUrl]);
 
   // Auto-save debounce (4s) on Mobile when timeline or script changes
   useEffect(() => {

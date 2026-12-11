@@ -116,6 +116,15 @@ export class FrameLineApiClient {
     return payload.data;
   }
 
+  getAuthProviders(): Promise<
+    Record<
+      'google' | 'facebook' | 'telegram' | 'apple',
+      { configured: boolean; callbackUrl: string; requiredEnv: string[] }
+    >
+  > {
+    return this.request('/auth/providers');
+  }
+
   lookupIdentifier(identifier: string): Promise<{
     kind: 'email' | 'phone';
     exists: boolean;

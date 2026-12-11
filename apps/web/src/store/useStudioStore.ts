@@ -52,6 +52,8 @@ interface StudioStore {
   user: User | null;
   authLoading: boolean;
   authError: string | null;
+  oauthSetupPrompt: { provider: string; callbackUrl: string } | null;
+  clearOauthSetupPrompt: () => void;
   guideOpen: boolean;
   setGuideOpen: (open: boolean) => void;
   completeGuide: () => Promise<void>;
@@ -253,6 +255,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   user: null,
   authLoading: true,
   authError: null,
+  oauthSetupPrompt: null,
+  clearOauthSetupPrompt: () => set({ oauthSetupPrompt: null }),
   guideOpen: false,
   setGuideOpen: (guideOpen) => set({ guideOpen }),
   completeGuide: async () => {
@@ -270,6 +274,27 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
 
   hydrateSession: async () => {
     set({ authLoading: true, authError: null });
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const authToken = params.get('authToken');
+      const oauthError = params.get('authError');
+      const oauthSetup = params.get('oauthSetup');
+      const oauthCallback = params.get('oauthCallback');
+
+      if (authToken) {
+        setStoredToken(authToken);
+      }
+      if (oauthError) {
+        set({ authError: oauthError });
+      }
+      if (oauthSetup && oauthCallback) {
+        set({ oauthSetupPrompt: { provider: oauthSetup, callbackUrl: oauthCallback } });
+      }
+      if (authToken || oauthError || oauthSetup) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    }
+
     try {
       const user = await apiClient.getMe();
       set({

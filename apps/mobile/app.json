@@ -2,6 +2,7 @@
   "expo": {
     "name": "FrameLine Studio",
     "slug": "frameline-studio",
+    "scheme": "frameline",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",

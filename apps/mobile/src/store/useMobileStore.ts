@@ -35,6 +35,9 @@ interface MobileStudioState {
   user: User | null;
   authLoading: boolean;
   authError: string | null;
+  oauthSetupPrompt: { provider: string; callbackUrl: string } | null;
+  clearOauthSetupPrompt: () => void;
+  handleOAuthRedirectUrl: (url: string) => Promise<void>;
   guideOpen: boolean;
   setGuideOpen: (open: boolean) => void;
   completeGuide: () => Promise<void>;
@@ -165,6 +168,32 @@ export const useMobileStore = create<MobileStudioState>((set, get) => ({
   user: null,
   authLoading: true,
   authError: null,
+  oauthSetupPrompt: null,
+  clearOauthSetupPrompt: () => set({ oauthSetupPrompt: null }),
+  handleOAuthRedirectUrl: async (rawUrl) => {
+    try {
+      const parsed = new URL(rawUrl);
+      const authToken = parsed.searchParams.get('authToken');
+      const authError = parsed.searchParams.get('authError');
+      const oauthSetup = parsed.searchParams.get('oauthSetup');
+      const oauthCallback = parsed.searchParams.get('oauthCallback');
+
+      if (authError) {
+        set({ authError });
+        return;
+      }
+      if (oauthSetup && oauthCallback) {
+        set({ oauthSetupPrompt: { provider: oauthSetup, callbackUrl: oauthCallback } });
+        return;
+      }
+      if (authToken) {
+        await setMobileToken(authToken);
+        await get().hydrateSession();
+      }
+    } catch {
+      // Ignore unrelated deep links
+    }
+  },
   guideOpen: false,
   setGuideOpen: (guideOpen) => set({ guideOpen }),
   completeGuide: async () => {
