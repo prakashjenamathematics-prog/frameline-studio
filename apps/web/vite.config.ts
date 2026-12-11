@@ -7,10 +7,11 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
+      '@frameline/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts'),
     },
   },
   optimizeDeps: {
-    include: ['@frameline/shared'],
+    exclude: ['@frameline/shared'],
   },
   build: {
     commonjsOptions: {

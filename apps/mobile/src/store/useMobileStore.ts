@@ -211,6 +211,11 @@ export const useMobileStore = create<MobileStudioState>((set, get) => ({
 
   hydrateSession: async () => {
     set({ authLoading: true, authError: null });
+    const existingToken = await import('../lib/api').then((m) => m.getMobileToken());
+    if (!existingToken) {
+      set({ user: null, authLoading: false });
+      return;
+    }
     try {
       const user = await mobileApiClient.getMe();
       set({

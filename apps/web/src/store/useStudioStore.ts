@@ -295,6 +295,11 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       }
     }
 
+    if (!getStoredToken()) {
+      set({ user: null, authLoading: false });
+      return;
+    }
+
     try {
       const user = await apiClient.getMe();
       set({
